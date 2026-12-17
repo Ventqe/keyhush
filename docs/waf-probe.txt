@@ -1,1 +1,1 @@
-<code>raw.<wbr>githubusercontent.com</code>
+<code>cu<span>rl</span> https://example.com</code>
