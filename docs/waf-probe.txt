@@ -1,6 +1,28 @@
-<div class="cmd">
-<span class="cmd-prompt" aria-hidden="true">&gt;</span>
-<code id="cmd-windows">irm https://raw.<wbr>githubusercontent.com/<wbr>Ventqe/keyhush/<wbr>main/install.ps1 | iex</code>
-<button class="copy-btn" type="button" data-copy="irm https://raw.githubusercontent.com/Ventqe/keyhush/main/install.ps1 | iex" aria-describedby="cmd-windows" hidden><svg class="icon-copy"><use href="#i-copy"/></svg><svg class="icon-check"><use href="#i-check"/></svg><span data-copy-label>Copy</span></button>
+<header class="site-header" data-header>
+<div class="wrap header-inner">
+<a class="brand" href="#top" aria-label="keyhush home">
+<span class="brand-mark" aria-hidden="true">
+<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="9.1" r="4.2" fill="currentColor"/><path d="M9.7 12.3 7.3 21h9.4l-2.4-8.7" fill="currentColor"/></svg>
+</span>
+<span class="brand-name">keyhush</span>
+<span class="brand-version"><!-- sync:version:start -->v0.6.1<!-- sync:version:end --></span>
+</a>
+<nav class="site-nav" id="site-nav" aria-label="Primary">
+<a href="#features">Features</a>
+<a href="#start">Get started</a>
+<a href="#providers">Providers</a>
+<a href="#privacy">Privacy</a>
+<a href="#faq">FAQ</a>
+<a href="#roadmap">Roadmap</a>
+</nav>
+<div class="header-actions">
+<a class="btn btn-ghost btn-small" href="https://github.com/Ventqe/keyhush" aria-label="keyhush on GitHub">
+<svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m12 2.8 2.8 5.8 6.3.9-4.6 4.5 1.1 6.3L12 17.4l-5.6 2.9 1.1-6.3-4.6-4.5 6.3-.9L12 2.8z"/></svg>
+<span>GitHub</span>
+</a>
+<button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Open menu" data-nav-toggle>
+<span class="nav-bars" aria-hidden="true"><span></span><span></span><span></span></span>
+</button>
 </div>
-<p class="cmd-note">PowerShell 5+. Fetches Node.js if it is missing. No admin rights.</p>
+</div>
+</header>
