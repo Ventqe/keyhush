@@ -9,38 +9,50 @@
   <meta name="theme-color" content="#04090a">
   <link rel="canonical" href="https://ventqe.github.io/keyhush/">
   <meta property="og:type" content="website">
+  <meta property="og:site_name" content="keyhush">
   <meta property="og:title" content="keyhush — a free, open source AI terminal">
   <meta property="og:description" content="Your keys, your models, nothing leaves your machine.">
   <meta property="og:url" content="https://ventqe.github.io/keyhush/">
   <meta property="og:image" content="https://ventqe.github.io/keyhush/hush.jpg">
-  <meta property="og:image:alt" content="hush, the keyhush mascot: a small teal blob with a glowing keyhole eye, a shush finger and a gold key above its head">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:alt" content="hush, the teal keyhush mascot: a small blob with a glowing keyhole eye, a shush finger and a gold key above its head.">
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="keyhush — a free, open source AI terminal">
   <meta name="twitter:description" content="Your keys, your models, nothing leaves your machine.">
   <meta name="twitter:image" content="https://ventqe.github.io/keyhush/hush.jpg">
+  <meta name="twitter:image:alt" content="hush, the teal keyhush mascot: a small blob with a glowing keyhole eye, a shush finger and a gold key above its head.">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="preload" as="image" href="hush.jpg" fetchpriority="high">
+  <link rel="preload" as="image" href="hush-base.webp" fetchpriority="high">
+  <link rel="preload" as="image" href="hush-key.webp">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
 
-  <header class="site-header">
+  <header class="site-header" data-header>
     <div class="header-inner">
       <a class="brand" href="#top" aria-label="keyhush home">
         <img src="hush.jpg" alt="" width="32" height="32">
         <span>keyhush</span>
       </a>
-      <nav class="site-nav" aria-label="Sections">
-        <a href="#providers">Works with any AI</a>
+      <nav class="site-nav" id="site-nav" aria-label="Sections">
+        <a href="#why">Why</a>
+        <a href="#try">Try it</a>
+        <a href="#providers">Providers</a>
         <a href="#security">Security</a>
         <a href="#commands">Commands</a>
         <a href="#roadmap">v0.2</a>
+        <a href="#faq">FAQ</a>
       </nav>
-      <a class="btn btn-ghost btn-small header-github" href="https://github.com/Ventqe/keyhush">
-        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9L12 2.6z"/></svg>
-        GitHub
-      </a>
+      <div class="header-actions">
+        <a class="btn btn-ghost btn-small header-github" href="https://github.com/Ventqe/keyhush">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9L12 2.6z"/></svg>
+          GitHub
+        </a>
+        <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Open menu" data-nav-toggle>
+          <span class="nav-toggle-bars" aria-hidden="true"><span></span><span></span><span></span></span>
+        </button>
+      </div>
     </div>
   </header>
 
@@ -48,7 +60,12 @@
     <section class="hero" id="top">
       <div class="hero-inner">
         <div class="hero-mascot">
-          <img src="hush.jpg" alt="hush, the keyhush mascot: a small teal blob with a glowing keyhole eye, a shush finger and a gold key above its head" width="180" height="180" fetchpriority="high" decoding="async">
+          <div class="mascot-rig">
+            <img class="mascot-body" src="hush-base.webp" alt="hush, the keyhush mascot: a small teal blob with a glowing keyhole eye, a shush finger and a gold key above its head" width="360" height="360" fetchpriority="high" decoding="async">
+            <span class="mascot-eye" aria-hidden="true"><span class="eye-glow"></span><span class="eye-core"></span></span>
+            <img class="mascot-lid" src="hush-lid.webp" alt="" width="90" height="90" aria-hidden="true" decoding="async">
+            <img class="mascot-key" src="hush-key.webp" alt="" width="168" height="62" aria-hidden="true" decoding="async">
+          </div>
         </div>
         <p class="hero-kicker"><span class="dot" aria-hidden="true"></span> free · open source · MIT · v0.1.0</p>
         <h1 class="hero-title">keyhush</h1>
@@ -58,10 +75,10 @@
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9L12 2.6z"/></svg>
             Star on GitHub
           </a>
-          <a class="btn btn-ghost" href="#commands">See commands</a>
+          <a class="btn btn-ghost" href="#try">Try it now <span aria-hidden="true">↓</span></a>
         </div>
 
-        <div class="terminal" role="group" aria-label="Install command and preview session">
+        <div class="terminal reveal">
           <div class="terminal-bar">
             <div class="terminal-dots" aria-hidden="true"><span></span><span></span><span></span></div>
             <span class="terminal-title">keyhush — quick start</span>
@@ -84,23 +101,8 @@
               <span class="preview-pill">example</span>
             </div>
             <figure class="session-figure">
-              <figcaption class="sr-only">Preview: example keyhush session, shortened.</figcaption>
-              <pre class="session"><span class="t-dim">Choose a provider:</span> 4) Groq  <span class="t-dim">key required · free plan with limits</span>
-<span class="t-dim">Paste your Groq API key (hidden, required):</span> ********************
-<span class="t-dim">Choose a Groq model:</span> openai/gpt-oss-120b  <span class="t-teal">recommended</span>
-<span class="t-teal">Setup complete.</span>
-  <span class="t-dim">provider</span>  Groq
-  <span class="t-dim">model</span>     openai/gpt-oss-120b
-  <span class="t-dim">key</span>       gsk_...7x6w <span class="t-dim">(OS keychain)</span>
-
-<span class="t-prompt">$</span> npx github:Ventqe/keyhush
-<span class="t-user">you ›</span> explain race conditions like I'm five
-<span class="t-ai">ai ›</span> Two kids want the same last cookie. Both grab at once. The result depends on who gets there first. That is a race condition.
-<span class="t-user">you ›</span> /provider openrouter
-<span class="t-teal">Switched to OpenRouter</span> <span class="t-dim">(model: openrouter/free). History kept.</span>
-<span class="t-user">you ›</span> /model z-ai/glm-5.3:free
-<span class="t-teal">Model set to</span> z-ai/glm-5.3:free <span class="t-dim">(OpenRouter). History kept.</span>
-<span class="t-prompt">$</span> <span class="t-cursor" aria-hidden="true">▍</span></pre>
+              <figcaption class="sr-only">Preview: example keyhush session, shortened and typed on load.</figcaption>
+              <pre class="session" data-session><span class="session-line"><span class="t-dim">Choose a provider:</span> 4) Groq  <span class="t-dim">key required · free plan with limits</span></span><span class="session-line"><span class="t-dim">Paste your Groq API key (hidden, required):</span> ********************</span><span class="session-line"><span class="t-dim">Choose a Groq model:</span> openai/gpt-oss-120b  <span class="t-teal">recommended</span></span><span class="session-line"><span class="t-teal">Setup complete.</span></span><span class="session-line">  <span class="t-dim">provider</span>  Groq</span><span class="session-line">  <span class="t-dim">model</span>     openai/gpt-oss-120b</span><span class="session-line">  <span class="t-dim">key</span>       gsk_...7x6w <span class="t-dim">(OS keychain)</span></span><span class="session-line"> </span><span class="session-line"><span class="t-prompt">$</span> npx github:Ventqe/keyhush</span><span class="session-line"><span class="t-user">you ›</span> explain race conditions like I'm five</span><span class="session-line"><span class="t-ai">ai ›</span> Two kids want the same last cookie. Both grab at once. The result depends on who gets there first. That is a race condition.</span><span class="session-line"><span class="t-user">you ›</span> /provider openrouter</span><span class="session-line"><span class="t-teal">Switched to OpenRouter</span> <span class="t-dim">(model: openrouter/free). History kept.</span></span><span class="session-line"><span class="t-user">you ›</span> /model z-ai/glm-5.3:free</span><span class="session-line"><span class="t-teal">Model set to</span> z-ai/glm-5.3:free <span class="t-dim">(OpenRouter). History kept.</span></span><span class="session-line"><span class="t-prompt">$</span> <span class="t-cursor" aria-hidden="true">▍</span></span></pre>
             </figure>
           </div>
           <p class="terminal-note">Preview: example session, shortened. Replies stream as they arrive. A real model answers in its own words. Requires Node.js 20.3+ and Git. v0.1.0 is on GitHub, not npm yet.</p>
@@ -108,15 +110,139 @@
       </div>
     </section>
 
+    <section class="why-strip" id="why" aria-labelledby="why-heading">
+      <div class="why-inner">
+        <h2 class="why-heading" id="why-heading">Why keyhush</h2>
+        <div class="why-grid">
+          <article class="why-item reveal">
+            <span class="why-num" aria-hidden="true">01</span>
+            <h3 class="why-point">Free and open source.</h3>
+            <p>MIT licence. No paid tier and no account. Read the code, fork it, change it.</p>
+          </article>
+          <article class="why-item reveal">
+            <span class="why-num" aria-hidden="true">02</span>
+            <h3 class="why-point">Your keys stay yours.</h3>
+            <p>Saved in your OS keychain, masked everywhere, with no keyhush server and no telemetry.</p>
+          </article>
+          <article class="why-item reveal">
+            <span class="why-num" aria-hidden="true">03</span>
+            <h3 class="why-point">Any model you want.</h3>
+            <p>Groq, OpenRouter, Gemini, Ollama, OpenAI, Anthropic, or any OpenAI-compatible endpoint.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section try-section" id="try">
+      <div class="section-inner">
+        <div class="section-head reveal">
+          <p class="eyebrow">01 · Try it</p>
+          <h2>Click a command. See it answer.</h2>
+          <p class="lede">A small example terminal. The replies are scripted with fake data. Nothing is sent anywhere, and clicking a chip makes no network request.</p>
+        </div>
+
+        <div class="terminal try-terminal reveal">
+          <div class="terminal-bar">
+            <div class="terminal-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <span class="terminal-title">keyhush — try it</span>
+            <span class="terminal-tag">fake data</span>
+          </div>
+          <div class="try-screen" data-try-screen tabindex="0" role="log" aria-live="polite" aria-label="Example terminal. Scripted replies use fake data.">
+            <div class="try-log" data-try-log>
+              <p class="try-line"><span class="t-prompt">$</span> npx github:Ventqe/keyhush</p>
+              <p class="try-line"><span class="t-user">you ›</span> explain race conditions like I'm five</p>
+              <p class="try-line"><span class="t-ai">ai ›</span> Two kids want the same last cookie. Both grab at once. The result depends on who gets there first. That is a race condition.</p>
+              <p class="try-line"> </p>
+              <p class="try-line t-dim">Example session above. Pick a command chip below to try one.</p>
+            </div>
+            <span class="t-cursor try-cursor" aria-hidden="true">▍</span>
+          </div>
+          <div class="try-controls">
+            <span class="try-label" id="try-chips-label">Click a command <span aria-hidden="true">↓</span></span>
+            <div class="try-chips" role="group" aria-labelledby="try-chips-label" aria-describedby="try-disclaimer">
+              <button class="try-chip" type="button" data-try-command="/provider">/provider</button>
+              <button class="try-chip" type="button" data-try-command="/model">/model</button>
+              <button class="try-chip" type="button" data-try-command="/models">/models</button>
+              <button class="try-chip" type="button" data-try-command="/status">/status</button>
+              <button class="try-chip" type="button" data-try-command="/help">/help</button>
+              <button class="try-chip" type="button" data-try-command="/clear">/clear</button>
+            </div>
+          </div>
+          <p class="terminal-note" id="try-disclaimer">Example only. The provider, key, model and counts are fake, and the replies are fixed text. No commands run and no network requests are made from this page.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section start-section" id="start">
+      <div class="section-inner">
+        <div class="section-head reveal">
+          <p class="eyebrow">02 · Start free</p>
+          <h2>Start free in 30 seconds</h2>
+          <p class="lede">Pick a free provider, run one command, and paste your key once. keyhush saves it and remembers your choice.</p>
+        </div>
+
+        <div class="steps">
+          <article class="step reveal">
+            <div class="step-top"><span class="step-num" aria-hidden="true">1</span><span class="tag">Pick</span></div>
+            <h3>Pick a free provider</h3>
+            <p>Two easy free starts:</p>
+            <ul class="step-options">
+              <li>
+                <div class="option-head"><strong>Groq</strong><span class="pill pill-free">Free plan · rate limits</span></div>
+                <p>Free signup, then paste an API key. Default model: <code>openai/gpt-oss-120b</code>.</p>
+              </li>
+              <li>
+                <div class="option-head"><strong>Ollama</strong><span class="pill pill-free">Free · no key</span></div>
+                <p>Runs on your computer. Pull a model first, for example <code>ollama pull gemma4</code>.</p>
+              </li>
+            </ul>
+            <p class="step-extra">OpenRouter's free models and Gemini's free tier work too.</p>
+          </article>
+
+          <article class="step reveal">
+            <div class="step-top"><span class="step-num" aria-hidden="true">2</span><span class="tag">Run</span></div>
+            <h3>Run the installer</h3>
+            <p>One command. Needs Node.js 20.3+ and Git. v0.1.0 is on GitHub, not npm yet.</p>
+            <div class="step-command">
+              <div class="command-line">
+                <span class="prompt" aria-hidden="true">$</span>
+                <code>npx github:Ventqe/keyhush init</code>
+              </div>
+              <button class="copy-btn" type="button" data-copy="npx github:Ventqe/keyhush init" aria-label="Copy install command">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>
+                <span data-copy-label>Copy</span>
+              </button>
+              <span class="sr-only" role="status" aria-live="polite" data-copy-status></span>
+            </div>
+          </article>
+
+          <article class="step reveal">
+            <div class="step-top"><span class="step-num" aria-hidden="true">3</span><span class="tag">Paste</span></div>
+            <h3>Paste your hidden key</h3>
+            <p>Choose Groq, then paste your key when asked. Input is hidden. keyhush saves the key in your OS keychain and remembers your choice. With Ollama, there is no key to paste.</p>
+            <p class="step-extra">Switch later with <code>/provider</code> or change the model with <code>/model</code>.</p>
+          </article>
+        </div>
+
+        <div class="platforms reveal">
+          <span class="platforms-label">Works on</span>
+          <span class="platform-pill">Windows</span>
+          <span class="platform-pill">macOS</span>
+          <span class="platform-pill">Linux</span>
+          <span class="platforms-note">MIT licence · Free and open source</span>
+        </div>
+      </div>
+    </section>
+
     <section class="section" id="providers">
       <div class="section-inner">
-        <div class="section-head">
-          <p class="eyebrow">01 · Providers</p>
+        <div class="section-head reveal">
+          <p class="eyebrow">03 · Providers</p>
           <h2>Works with any AI</h2>
           <p class="lede">Use a free provider, a paid one, or a local model. Pick one in setup; switch later with <code>/provider</code>.</p>
         </div>
 
-        <div class="table-wrap">
+        <div class="table-wrap reveal">
           <table class="providers-table">
             <caption class="sr-only">Free and paid ways to use keyhush</caption>
             <thead>
@@ -174,40 +300,40 @@
           </table>
         </div>
 
-        <div class="callout">
+        <div class="callout reveal">
           <div class="callout-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="10" r="3.5"/><path d="M10.5 13.2L9 20h6l-1.5-6.8"/></svg>
           </div>
           <p><strong>The one-setting rule:</strong> choose one thing, the provider. <code>keyhush init</code> fills in the endpoint and a default model where one exists, saves your key, and remembers your choice. Switch later with <code>/provider</code>; change the model with <code>/model</code>.</p>
         </div>
-        <p class="fine-print">Free tiers change. Check the provider's docs before you rely on one. Use <code>/models</code> to see what your key can access today.</p>
+        <p class="fine-print reveal">Free tiers change. Check the provider's docs before you rely on one. Use <code>/models</code> to see what your key can access today.</p>
       </div>
     </section>
 
     <section class="section" id="security">
       <div class="section-inner">
-        <div class="section-head">
-          <p class="eyebrow">02 · Privacy</p>
+        <div class="section-head reveal">
+          <p class="eyebrow">04 · Privacy</p>
           <h2>Your keys stay yours</h2>
           <p class="lede">No keyhush server. No account. No telemetry. Your key goes to your OS keychain, and your messages go only to the provider you choose.</p>
         </div>
 
         <div class="cards three">
-          <article class="card">
+          <article class="card reveal">
             <div class="card-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L20 3"/><path d="M16 7l3 3"/><path d="M19 4l2 2"/></svg>
             </div>
             <h3>Stored in your OS keychain</h3>
             <p>Your key goes to the OS keychain. If no keychain is available, keyhush uses an owner-only file with mode <code>0600</code> (on Windows, an ACL for the current user only). A locked keychain stops the operation; it does not fall back.</p>
           </article>
-          <article class="card">
+          <article class="card reveal">
             <div class="card-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 5.2A10.8 10.8 0 0 1 12 5c5 0 8.5 4.2 9.5 7-.4 1.1-1.2 2.4-2.4 3.6"/><path d="M6.3 6.9C4.4 8.3 3.1 10.4 2.5 12c1 2.8 4.5 7 9.5 7 1.4 0 2.7-.3 3.9-.9"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
             </div>
             <h3>Hidden everywhere</h3>
             <p>Setup, banners, <code>/status</code>, <code>/provider</code>, errors and crash output show a masked key only, like <code>sk-...4f2a</code>. Error text is redacted before display.</p>
           </article>
-          <article class="card">
+          <article class="card reveal">
             <div class="card-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-2.9 8.2-7 10-4.1-1.8-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
             </div>
@@ -215,20 +341,20 @@
             <p>No keyhush server, no analytics, no crash reporting, no update checks, no ads, no proxy. Requests go straight from your machine to the provider you choose.</p>
           </article>
         </div>
-        <p class="fine-print">Your messages go to the provider you choose. There is no keyhush server in between. <a href="https://github.com/Ventqe/keyhush#how-keys-are-stored-and-protected">Read how keys are stored and protected →</a></p>
+        <p class="fine-print reveal">Your messages go to the provider you choose. There is no keyhush server in between. <a href="https://github.com/Ventqe/keyhush#how-keys-are-stored-and-protected">Read how keys are stored and protected →</a></p>
       </div>
     </section>
 
     <section class="section" id="commands">
       <div class="section-inner">
-        <div class="section-head">
-          <p class="eyebrow">03 · Commands</p>
+        <div class="section-head reveal">
+          <p class="eyebrow">05 · Commands</p>
           <h2>Commands</h2>
           <p class="lede">Everything in v0.1.0. Type <code>/help</code> in chat to see the same list.</p>
         </div>
 
         <div class="command-grid">
-          <article class="command-card">
+          <article class="command-card reveal">
             <div class="command-card-head">
               <h3>Inside chat</h3>
               <span class="tag">v0.1.0</span>
@@ -244,7 +370,7 @@
             </dl>
           </article>
 
-          <article class="command-card">
+          <article class="command-card reveal">
             <div class="command-card-head">
               <h3>From the shell</h3>
               <span class="tag">v0.1.0</span>
@@ -259,7 +385,7 @@
           </article>
         </div>
 
-        <div class="tip">
+        <div class="tip reveal">
           <p><strong>Tip:</strong> <kbd>Ctrl</kbd>+<kbd>C</kbd> stops a streaming reply and discards the partial turn. <kbd>Ctrl</kbd>+<kbd>C</kbd> at the prompt or <kbd>Ctrl</kbd>+<kbd>D</kbd> exits.</p>
           <p>v0.1.0 has no other slash commands. <code>/duo</code>, <code>/agent</code> and the rest are planned for v0.2.</p>
         </div>
@@ -268,44 +394,44 @@
 
     <section class="section" id="roadmap">
       <div class="section-inner">
-        <div class="section-head">
-          <p class="eyebrow">04 · Roadmap</p>
+        <div class="section-head reveal">
+          <p class="eyebrow">06 · Roadmap</p>
           <h2>Coming in v0.2</h2>
           <p class="lede">Planned. Not in v0.1.0 yet. No dates are promised.</p>
         </div>
 
         <div class="roadmap-grid">
-          <article class="roadmap-card">
+          <article class="roadmap-card reveal">
             <div class="roadmap-tags"><code>/agent</code></div>
             <h3>Agent mode</h3>
             <p>Asks for confirmation before each shell command or file edit.</p>
           </article>
-          <article class="roadmap-card">
+          <article class="roadmap-card reveal">
             <div class="roadmap-tags"><code>/compare</code><code>/duo</code></div>
             <h3>Two providers, one task</h3>
             <p>Multi-agent chat with any two providers. One writes, the other checks.</p>
           </article>
-          <article class="roadmap-card">
+          <article class="roadmap-card reveal">
             <div class="roadmap-tags"><code>/swarm</code></div>
             <h3>Three or more providers</h3>
             <p>They work on one task, then keyhush merges the results. The cost is shown first.</p>
           </article>
-          <article class="roadmap-card">
+          <article class="roadmap-card reveal">
             <div class="roadmap-tags"><code>/undo</code></div>
             <h3>Undo</h3>
             <p>Undo the last change.</p>
           </article>
-          <article class="roadmap-card">
+          <article class="roadmap-card reveal">
             <div class="roadmap-tags"><code>/doctor</code></div>
             <h3>Setup check</h3>
             <p>Check your setup.</p>
           </article>
-          <article class="roadmap-card">
+          <article class="roadmap-card reveal">
             <div class="roadmap-tags"><code>/cost</code></div>
             <h3>Session cost</h3>
             <p>Show session cost.</p>
           </article>
-          <article class="roadmap-card wide">
+          <article class="roadmap-card wide reveal">
             <div class="roadmap-wide-head">
               <div class="roadmap-tags"><span class="tag">More providers</span></div>
               <h3>More places to run your models</h3>
@@ -314,7 +440,56 @@
           </article>
         </div>
 
-        <p class="fine-print">Also planned: <code>/context</code>, <code>/file</code>, <code>/resume</code>, <code>/theme</code>, <code>/export</code>, and a first-run scan of local tools and keys (shown masked, nothing uploaded). <a href="https://github.com/Ventqe/keyhush#coming-in-v02">Full roadmap in the README →</a></p>
+        <p class="fine-print reveal">Also planned: <code>/context</code>, <code>/file</code>, <code>/resume</code>, <code>/theme</code>, <code>/export</code>, and a first-run scan of local tools and keys (shown masked, nothing uploaded). <a href="https://github.com/Ventqe/keyhush#coming-in-v02">Full roadmap in the README →</a></p>
+      </div>
+    </section>
+
+    <section class="section faq-section" id="faq">
+      <div class="section-inner">
+        <div class="section-head reveal">
+          <p class="eyebrow">07 · FAQ</p>
+          <h2>Questions, answered plainly</h2>
+          <p class="lede">Short answers, checked against the README.</p>
+        </div>
+
+        <div class="faq-list reveal">
+          <details class="faq-item" open>
+            <summary><span>Is it really free?</span><span class="faq-icon" aria-hidden="true"></span></summary>
+            <div class="faq-answer">
+              <p>Yes. keyhush is free and open source under the MIT licence. There is no paid tier and no account. You bring your own key. Some providers have free options: Groq, OpenRouter, Google Gemini and Ollama. OpenAI and Anthropic need a paid API key. Free tiers change, so check the provider's docs before you rely on one.</p>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary><span>Do I need a paid key?</span><span class="faq-icon" aria-hidden="true"></span></summary>
+            <div class="faq-answer">
+              <p>No. You can start with Groq's free plan (rate limits apply), OpenRouter's free models, Google Gemini's free tier, or Ollama locally with no key at all. OpenAI and Anthropic need a paid API key. Use <code>/models</code> to see what your key can access today.</p>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary><span>Does it work offline?</span><span class="faq-icon" aria-hidden="true"></span></summary>
+            <div class="faq-answer">
+              <p>With Ollama, yes. Ollama runs local models on your computer at <code>http://localhost:11434</code>, with no key and no auth header. Cloud providers need an internet connection. keyhush has no server of its own: requests go straight from your machine to the provider you choose.</p>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary><span>Can it edit my files yet?</span><span class="faq-icon" aria-hidden="true"></span></summary>
+            <div class="faq-answer">
+              <p>No. v0.1.0 is a chat CLI. <code>/agent</code> is planned for v0.2 and will ask for confirmation before each shell command or file edit. No dates are promised.</p>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary><span>Where are my keys stored?</span><span class="faq-icon" aria-hidden="true"></span></summary>
+            <div class="faq-answer">
+              <p>keyhush checks environment variables first, then your OS keychain. If no keychain is available, it uses an owner-only fallback file with mode <code>0600</code> (on Windows, an ACL for the current user only). A locked keychain stops the operation and does not fall back. Config lives in <code>~/.config/keyhush</code> on Linux, <code>~/Library/Application Support/keyhush</code> on macOS and <code>%APPDATA%\keyhush</code> on Windows. <code>config.json</code> never holds keys.</p>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary><span>What about Windows?</span><span class="faq-icon" aria-hidden="true"></span></summary>
+            <div class="faq-answer">
+              <p>keyhush works on Windows, macOS and Linux. On Windows, config is saved in <code>%APPDATA%\keyhush</code>, and the fallback key file uses an ACL for the current user only. You need Node.js 20.3+ and Git. The README notes that live OS keychain and Windows ACL checks have not been exercised yet; please report anything that does not match.</p>
+            </div>
+          </details>
+        </div>
       </div>
     </section>
   </main>
@@ -342,10 +517,14 @@
 
   <script>
     (function () {
-      var buttons = document.querySelectorAll('[data-copy]');
-      buttons.forEach(function (button) {
+      var reduceQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+      var reduceMotion = function () { return !!(reduceQuery && reduceQuery.matches); };
+
+      /* Copy buttons (hero terminal and start section). */
+      document.querySelectorAll('[data-copy]').forEach(function (button) {
         var label = button.querySelector('[data-copy-label]');
-        var status = document.querySelector('[data-copy-status]');
+        var scope = button.closest('.install-row, .step-command, .terminal, .step') || document;
+        var status = scope.querySelector('[data-copy-status]') || document.querySelector('[data-copy-status]');
         var original = label ? label.textContent : 'Copy';
         var timer;
         function copy(text) {
@@ -384,6 +563,280 @@
           });
         });
       });
+
+      /* Sticky mobile header menu. */
+      var toggle = document.querySelector('[data-nav-toggle]');
+      var nav = document.getElementById('site-nav');
+      var header = document.querySelector('[data-header]');
+      if (toggle && nav) {
+        var setMenu = function (open) {
+          nav.classList.toggle('is-open', open);
+          toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+          toggle.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+          toggle.classList.toggle('is-open', open);
+        };
+        toggle.addEventListener('click', function () {
+          setMenu(!nav.classList.contains('is-open'));
+        });
+        nav.addEventListener('click', function (event) {
+          if (event.target.closest('a')) setMenu(false);
+        });
+        document.addEventListener('keydown', function (event) {
+          if (event.key === 'Escape' && nav.classList.contains('is-open')) {
+            setMenu(false);
+            toggle.focus();
+          }
+        });
+        document.addEventListener('click', function (event) {
+          if (!nav.classList.contains('is-open')) return;
+          if (!nav.contains(event.target) && !toggle.contains(event.target)) setMenu(false);
+        });
+        window.addEventListener('resize', function () {
+          if (window.innerWidth > 820) setMenu(false);
+        });
+      }
+      if (header) {
+        var onScroll = function () {
+          header.classList.toggle('is-scrolled', window.scrollY > 10);
+        };
+        onScroll();
+        window.addEventListener('scroll', onScroll, { passive: true });
+      }
+
+      /* Subtle scroll-in reveals. Content stays visible without JS or with reduced motion. */
+      (function () {
+        var items = Array.prototype.slice.call(document.querySelectorAll('.reveal'));
+        if (!items.length || reduceMotion() || !('IntersectionObserver' in window)) return;
+        document.documentElement.classList.add('reveal-ready');
+        var observer = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (entry.isIntersecting) {
+              entry.target.classList.add('is-in-view');
+              observer.unobserve(entry.target);
+            }
+          });
+        }, { rootMargin: '0px 0px -7% 0px', threshold: 0.08 });
+        items.forEach(function (item) { observer.observe(item); });
+        if (reduceQuery && reduceQuery.addEventListener) {
+          reduceQuery.addEventListener('change', function (event) {
+            if (event.matches) document.documentElement.classList.remove('reveal-ready');
+          });
+        }
+      })();
+
+      /* Hero preview: type the session line by line, fast, then stop. */
+      (function () {
+        var session = document.querySelector('[data-session]');
+        if (!session) return;
+        var lines = Array.prototype.slice.call(session.querySelectorAll('.session-line'));
+        if (!lines.length) return;
+
+        var prepared = lines.map(function (line) {
+          var nodes = [];
+          var walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT, null);
+          while (walker.nextNode()) {
+            nodes.push({ node: walker.currentNode, full: walker.currentNode.nodeValue });
+          }
+          return {
+            line: line,
+            nodes: nodes,
+            length: nodes.reduce(function (total, item) { return total + item.full.length; }, 0)
+          };
+        });
+
+        function showChars(item, count) {
+          var remaining = count;
+          for (var i = 0; i < item.nodes.length; i++) {
+            var full = item.nodes[i].full;
+            if (remaining <= 0) {
+              item.nodes[i].node.nodeValue = '';
+            } else if (remaining >= full.length) {
+              item.nodes[i].node.nodeValue = full;
+              remaining -= full.length;
+            } else {
+              item.nodes[i].node.nodeValue = full.slice(0, remaining);
+              remaining = 0;
+            }
+          }
+        }
+
+        function restore() {
+          prepared.forEach(function (item) {
+            item.nodes.forEach(function (node) { node.node.nodeValue = node.full; });
+            item.line.classList.remove('is-active', 'is-done');
+          });
+          session.classList.remove('is-typing');
+        }
+
+        if (reduceMotion()) return;
+        if (reduceQuery && reduceQuery.addEventListener) {
+          reduceQuery.addEventListener('change', function (event) {
+            if (event.matches) restore();
+          });
+        }
+
+        var raf = 0;
+        var cancelled = false;
+
+        function run() {
+          prepared.forEach(function (item) { showChars(item, 0); });
+          session.classList.add('is-typing');
+          var lineIndex = 0;
+          var lineStart = 0;
+          var pausedUntil = 0;
+          var charsPerMs = 0.56; /* about 560 characters per second */
+          var lineGap = 60; /* ms between lines */
+
+          function step(now) {
+            if (cancelled) return;
+            if (reduceMotion()) { restore(); return; }
+            var item = prepared[lineIndex];
+            if (!item) { restore(); return; }
+            if (lineStart === 0) {
+              item.line.classList.add('is-active');
+              lineStart = now;
+            }
+            if (now < pausedUntil) {
+              raf = requestAnimationFrame(step);
+              return;
+            }
+            var elapsed = now - lineStart;
+            var chars = Math.min(item.length, Math.floor(elapsed * charsPerMs));
+            showChars(item, chars);
+            if (chars >= item.length) {
+              showChars(item, item.length);
+              item.line.classList.remove('is-active');
+              item.line.classList.add('is-done');
+              lineIndex++;
+              lineStart = 0;
+              pausedUntil = now + lineGap;
+            }
+            raf = requestAnimationFrame(step);
+          }
+          raf = requestAnimationFrame(step);
+        }
+        run();
+        window.addEventListener('pagehide', function () {
+          cancelled = true;
+          cancelAnimationFrame(raf);
+        });
+      })();
+
+      /* "Try it" example terminal: fixed replies, fake data, no network calls. */
+      (function () {
+        var log = document.querySelector('[data-try-log]');
+        var screen = document.querySelector('[data-try-screen]');
+        if (!log || !screen) return;
+        var chips = Array.prototype.slice.call(document.querySelectorAll('[data-try-command]'));
+
+        var replies = {
+          '/provider': [
+            '<span class="t-teal">Providers</span> <span class="t-dim">(example data)</span>',
+            '<span class="t-teal">*</span> OpenRouter        model: z-ai/glm-5.3:free     key: sk-or-...4f2a (OS keychain)',
+            '  OpenAI            model: gpt-6-luna             key: no key',
+            '  Anthropic         model: claude-haiku-5-5       key: no key',
+            '  Google Gemini     model: gemini-3.5-flash-lite  key: no key',
+            '  Groq              model: openai/gpt-oss-120b   key: no key',
+            '  Ollama (local)    model: gemma4                 key: no key needed',
+            '  Custom endpoint   model: (no model)             key: no key (optional)',
+            '<span class="t-dim">Use /provider &lt;name&gt; to switch.</span>'
+          ],
+          '/model': [
+            '<strong>model</strong>     z-ai/glm-5.3:free',
+            '<strong>provider</strong>  OpenRouter',
+            '<span class="t-dim">Use /model &lt;id&gt; to change it, or /models to list available models.</span>'
+          ],
+          '/models': [
+            '<strong>OpenRouter free chat models</strong> <span class="t-dim">(example, shortened):</span>',
+            '  <span class="t-teal">[free]</span> openrouter/free',
+            '  <span class="t-teal">[free]</span> z-ai/glm-5.3:free',
+            '<span class="t-dim">Use /model &lt;id&gt; to set a model.</span>',
+            '<span class="t-dim">Free variants have rate limits. Use /models all to include paid models.</span>'
+          ],
+          '/status': [
+            '<strong>Status</strong>',
+            '  provider  OpenRouter',
+            '  model     z-ai/glm-5.3:free',
+            '  key       sk-or-...4f2a (OS keychain)',
+            '  endpoint  https://openrouter.ai/api/v1',
+            '  history   2 messages (1 turn)'
+          ],
+          '/help': [
+            '<strong>Commands</strong>',
+            '  /help              Show this help',
+            '  /model [id]        Show or set the model for this provider',
+            '  /models [all]      List available models (OpenRouter: free models by default)',
+            '  /provider [name]   Show or switch provider',
+            '  /status            Show provider, model, masked key, endpoint and history size',
+            '  /clear             Clear the conversation',
+            '  /exit              Quit (alias: /quit)',
+            ' ',
+            '<strong>Tips</strong>',
+            '  Ctrl+C stops a streaming reply. Ctrl+C again (or Ctrl+D) exits.',
+            '  Keys are never printed in full. /status shows a masked key only.'
+          ]
+        };
+
+        var chain = Promise.resolve();
+        var generation = 0;
+
+        function scrollToEnd() {
+          screen.scrollTop = screen.scrollHeight;
+        }
+
+        function addLine(html, className) {
+          var line = document.createElement('p');
+          line.className = 'try-line' + (className ? ' ' + className : '');
+          line.innerHTML = html;
+          log.appendChild(line);
+          scrollToEnd();
+          return line;
+        }
+
+        function wait(ms) {
+          return new Promise(function (resolve) { setTimeout(resolve, ms); });
+        }
+
+        function setActive(command) {
+          chips.forEach(function (chip) {
+            chip.classList.toggle('is-active', chip.getAttribute('data-try-command') === command);
+          });
+        }
+
+        function enqueue(command) {
+          var token = generation;
+          chain = chain.then(function () {
+            if (token !== generation) return Promise.resolve();
+            if (command === '/clear') {
+              generation++;
+              setActive(null);
+              log.innerHTML = '';
+              addLine('<span class="t-dim">Conversation cleared.</span>');
+              addLine('<span class="t-dim">Example terminal reset. Pick another command chip.</span>');
+              return Promise.resolve();
+            }
+            setActive(command);
+            addLine('<span class="t-user">you ›</span> ' + command);
+            var lines = replies[command] || [];
+            return lines.reduce(function (promise, html) {
+              return promise.then(function () {
+                addLine(html);
+                return wait(95);
+              });
+            }, wait(130)).then(function () {
+              setActive(null);
+            });
+          });
+          return chain;
+        }
+
+        chips.forEach(function (chip) {
+          chip.addEventListener('click', function () {
+            var command = chip.getAttribute('data-try-command');
+            if (command) enqueue(command);
+          });
+        });
+      })();
     })();
   </script>
 </body>

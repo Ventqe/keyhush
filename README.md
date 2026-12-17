@@ -1,4 +1,6 @@
-# keyhush: a free, open source AI terminal. Your keys, your models, nothing leaves your machine.
+# keyhush
+
+**A free, open source AI terminal. Your keys, your models, nothing leaves your machine.**
 
 <p align="center">
   <img src="assets/hush.jpg" alt="hush, the keyhush mascot: a small teal blob with a glowing keyhole eye, a shush finger and a gold key above its head" width="180">
@@ -11,16 +13,51 @@
 </p>
 
 <p align="center">
-  <a href="https://ventqe.github.io/keyhush/"><strong>keyhush website →</strong></a>
+  <a href="https://ventqe.github.io/keyhush/"><strong>Website →</strong></a> ·
+  <a href="#quick-start"><strong>Quick start</strong></a> ·
+  <a href="#free-ways-to-use-it"><strong>Free ways to use it</strong></a> ·
+  <a href="#coming-in-v02"><strong>v0.2 plan</strong></a>
 </p>
 
 keyhush is a small chat CLI for your terminal. Pick a provider, paste a key once, and chat. Your key goes to your OS keychain. Your messages go only to the provider you choose. There is no keyhush server, no account, no telemetry, no analytics and no proxy.
 
-## Try it
+> **Release status:** v0.1.0 is on GitHub, not on npm yet. Run it with `npx github:Ventqe/keyhush` (needs Node.js 20.3+ and Git; npm builds it on first run). After the owner publishes to npm, `npx keyhush` and `npm install -g keyhush` will work too.
+
+## Why keyhush
+
+- **Free and open source, not freemium.** MIT licence. No paid tier, no account. Read the code, fork it, change it.
+- **Your key stays yours, not ours.** Saved in your OS keychain, masked everywhere, never sent to a keyhush server. There is no keyhush server.
+- **Any model you want, not one vendor's menu.** Groq, OpenRouter, Google Gemini, Ollama, OpenAI, Anthropic, or any OpenAI-compatible endpoint.
+- **No telemetry, not even a ping.** No account, no analytics, no crash reporting, no update checks, no ads, no proxy. Requests go straight from your machine to the provider you choose.
+- **One setting to learn.** Choose the provider. `init` fills in the endpoint and a default model where one exists. Switch later with `/provider`; change the model with `/model`.
+- **Chat first, agents later.** v0.1.0 is a small, honest chat CLI. Agent mode, with confirmation before each shell command or file edit, is planned for v0.2.
+
+## Quick start
+
+Three steps for a first run. It takes about 30 seconds.
+
+**1. Pick a free provider.** Two easy free starts:
+
+- **Groq.** Free plan with rate limits. Free signup, then paste an API key. Default model: `openai/gpt-oss-120b`.
+- **Ollama (local).** Free, no key. Runs on your computer. Pull a model first, for example `ollama pull gemma4`.
+
+OpenRouter's free models and Gemini's free tier work too. See [Free ways to use it](#free-ways-to-use-it).
+
+**2. Run the installer.** Needs Node.js 20.3 or newer and Git.
 
 ```bash
 npx github:Ventqe/keyhush init
 ```
+
+**3. Paste your hidden key.** Choose your provider, then paste the key when asked. Input is hidden. keyhush saves the key in your OS keychain and remembers your choice. With Ollama, there is no key to paste.
+
+Then start chatting:
+
+```bash
+npx github:Ventqe/keyhush
+```
+
+If you run `keyhush` in a terminal with no config yet, setup starts automatically. In a pipe, it stops and tells you to run `keyhush init`.
 
 Example session (shortened):
 
@@ -46,8 +83,6 @@ you › /duo
 ```
 
 `/duo` is a preview of v0.2. It is not in v0.1.0 yet. Everything above it works in v0.1.0 today. Replies stream as they arrive. The example is shortened, and a real model will answer in its own words.
-
-> **Release status:** v0.1.0 is on GitHub, not on npm yet. Run it with `npx github:Ventqe/keyhush` (needs Git; npm builds it on first run). After the owner publishes to npm, `npx keyhush` and `npm install -g keyhush` will work too.
 
 ## Free ways to use it
 
@@ -105,6 +140,10 @@ These are planned. They are not in v0.1.0 yet. No dates are promised.
 | `/undo` | Undo the last change |
 | `/compare`, `/duo` | Multi-agent chat with any two providers. One writes, the other checks |
 | `/swarm` | 3 or more providers work on one task, then keyhush merges the results. The cost is shown first |
+| One-shot pipe mode | Answer one prompt from piped input and exit, for scripts and quick checks. Example: `git diff \| keyhush "review this"` |
+| Project memory file | A local project memory file, like `CLAUDE.md`, so keyhush keeps project notes and rules across sessions |
+| `/image` | Send screenshots to vision models |
+| Spend cap | Track estimated spend and stop when a limit you set is reached |
 | `/doctor` | Check your setup |
 | `/cost` | Show session cost |
 | `/context` | Show context usage |
@@ -117,7 +156,7 @@ These are planned. They are not in v0.1.0 yet. No dates are promised.
 
 ## Install
 
-Requires Node.js 20.3 or newer.
+Requires Node.js 20.3 or newer. Works on Windows, macOS and Linux.
 
 ```bash
 # run without installing (v0.1.0 is on GitHub, not npm yet)
@@ -164,7 +203,30 @@ Choose **Custom endpoint** in `keyhush init` and enter a base URL such as `https
 - `KEYHUSH_CUSTOM_API_KEY` overrides a saved custom key. No other env var is used for custom endpoints.
 - If model listing fails, setup asks you to type a model ID. Common OpenAI-compatible servers expose `/v1` as their base.
 
+## Privacy: what leaves your machine
+
+**There is no keyhush server.** keyhush has no account system, no telemetry, no analytics, no crash reporting, no update checks, no ads, and no proxy configuration. Requests go directly from your machine to the endpoint of the provider you selected.
+
+The pitch says "nothing leaves your machine" because there is no keyhush server and no telemetry. Your chat messages do go to the provider you choose. This section lists exactly what is sent.
+
+| Action | Destination | What is sent |
+| --- | --- | --- |
+| Send a chat message | The selected cloud provider's API endpoint | Your provider key in an auth header, the model ID, and the conversation so far |
+| Send a local chat message | `http://localhost:11434` (Ollama) | The model ID and the conversation. No key and no auth header |
+| Send a custom-endpoint chat message | The HTTPS base URL you configured | The model ID, conversation, and the key if you saved one |
+| `/models` or setup model picker | The selected provider | A model-list request (with your key, except OpenRouter's public catalog and Ollama) |
+| Setup with Ollama | `http://localhost:11434/api/version` | A local version check |
+| Setup with custom endpoint | The base URL you typed | `GET <base>/models` (with the key if you saved one) |
+
+- **Conversation history stays in memory** for the session. It is sent to the provider with each message so the model has context. It is not written to disk. keyhush does not write transcripts or log files.
+- **Provider handling is up to the provider.** Messages you send are processed under that provider's terms, retention policy and account settings. Gemini's free tier may use content to improve Google products (checked 2026-12-16); paid tiers and other providers differ, so check their docs. Ollama stays on your machine. A custom endpoint is run by whoever you point it at.
+- **Do not paste secrets into chat.** Prompts are sent to the provider and are not redacted. keyhush protects API keys from accidental display; it does not scan your messages for sensitive content.
+- **Redirects are refused.** Every provider request uses `redirect: 'manual'`, and any 3xx response is blocked so a key cannot follow a redirect to another host.
+- **Keys stay with their provider.** The key is sent only to the endpoint of the selected provider: OpenAI keys to OpenAI, Groq keys to Groq, OpenRouter keys to OpenRouter for chat only, and so on. Gemini sends its key in the `x-goog-api-key` header, not in a URL. Ollama never gets an auth header. Custom endpoints get only the key saved for `custom` or `KEYHUSH_CUSTOM_API_KEY`.
+
 ## How keys are stored and protected
+
+Short version: env var first, then your OS keychain, then an owner-only fallback file when no keychain exists. Details below.
 
 ### Lookup order
 
@@ -199,36 +261,11 @@ What "unavailable" means:
 
 Environment variables are convenient for CI and temporary sessions. They are visible to other processes that run as your user, and exports may be kept in shell history. keyhush never writes env vars to disk. `keyhush logout` removes saved keys; it cannot unset an env var, and it prints a note when one overrides the saved key.
 
-## Privacy
-
-**There is no keyhush server.** keyhush has no account system, no telemetry, no analytics, no crash reporting, no update checks, no ads, and no proxy configuration. Requests go directly from your machine to the endpoint of the provider you selected.
-
-The pitch says "nothing leaves your machine" because there is no keyhush server and no telemetry. Your chat messages do go to the provider you choose. This section lists exactly what is sent.
-
-What leaves your machine:
-
-| Action | Destination | What is sent |
-| --- | --- | --- |
-| Send a chat message | The selected cloud provider's API endpoint | Your provider key in an auth header, the model ID, and the conversation so far |
-| Send a local chat message | `http://localhost:11434` (Ollama) | The model ID and the conversation. No key and no auth header |
-| Send a custom-endpoint chat message | The HTTPS base URL you configured | The model ID, conversation, and the key if you saved one |
-| `/models` or setup model picker | The selected provider | A model-list request (with your key, except OpenRouter's public catalog and Ollama) |
-| Setup with Ollama | `http://localhost:11434/api/version` | A local version check |
-| Setup with custom endpoint | The base URL you typed | `GET <base>/models` (with the key if you saved one) |
-
-- **Conversation history stays in memory** for the session. It is sent to the provider with each message so the model has context. It is not written to disk. keyhush does not write transcripts or log files.
-- **Provider handling is up to the provider.** Messages you send are processed under that provider's terms, retention policy and account settings. Gemini's free tier may use content to improve Google products (checked 2026-12-16); paid tiers and other providers differ, so check their docs. Ollama stays on your machine. A custom endpoint is run by whoever you point it at.
-- **Do not paste secrets into chat.** Prompts are sent to the provider and are not redacted. keyhush protects API keys from accidental display; it does not scan your messages for sensitive content.
-- **Redirects are refused.** Every provider request uses `redirect: 'manual'`, and any 3xx response is blocked so a key cannot follow a redirect to another host.
-- **Keys stay with their provider.** The key is sent only to the endpoint of the selected provider: OpenAI keys to OpenAI, Groq keys to Groq, OpenRouter keys to OpenRouter for chat only, and so on. Gemini sends its key in the `x-goog-api-key` header, not in a URL. Ollama never gets an auth header. Custom endpoints get only the key saved for `custom` or `KEYHUSH_CUSTOM_API_KEY`.
-
-## Security
+### Honest limits and protections
 
 - **Keys are masked.** Setup, banners, `/status`, `/provider`, errors and crash output show a masked key only, such as `sk-...4f2a`. A `Secret` wrapper masks itself in strings, templates, JSON and `inspect`. Error text passes through a redactor that removes loaded keys (raw, URL-encoded and base64 forms) and common token shapes before display.
-- **Keys are stored in your OS keychain.** If no keychain is available, keyhush uses an owner-only fallback file with mode `0600` (on Windows, an ACL for the current user only). A locked or denied keychain stops the operation; it does not fall back.
-- **No telemetry.** No analytics, no crash reporting, no update checks, no ads, no proxy, no keyhush server.
+- **Provider error bodies are cleaned and shortened** before display; request headers and raw network errors are never shown. The CLI crash handlers print only redacted text.
 - **Keys stay out of your project.** keyhush refuses config inside a project or repo, refuses symlinked config files, and uses atomic owner-only writes.
-- Provider error bodies are cleaned and shortened before display; request headers and raw network errors are never shown. The CLI crash handlers print only redacted text.
 - `.gitignore` blocks `.env*`, `.npmrc`, `credentials.json`, `secrets.json`, `.keyhush/`, `*.key`, `*.pem`, `*.p12` and similar files.
 - `npm run scan:secrets` scans the working tree (tracked and untracked, non-ignored files) for common key and token shapes. With `--revs`, it scans commits that are about to be pushed. It reports only the path, line and rule, never the matched text. The pre-push hook (`.githooks/pre-push`) runs it for outgoing commits; `npm run hooks:install` enables the hook in your clone. CI runs the scan on every push and pull request.
 - Tests use fake keys built at runtime and mocked HTTP transports. No real provider key is stored in this repository.
