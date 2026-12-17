@@ -1,0 +1,67 @@
+name: Windows app
+
+on:
+  push:
+    branches: [windows-app]
+    paths:
+      - 'apps/windows/**'
+      - '.github/workflows/windows-app.yml'
+  pull_request:
+    paths:
+      - 'apps/windows/**'
+      - '.github/workflows/windows-app.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-test:
+    name: Linux tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/windows -> target
+
+      - name: Test
+        run: cargo test --manifest-path apps/windows/Cargo.toml
+
+      - name: Build release
+        run: cargo build --release --manifest-path apps/windows/Cargo.toml
+
+  windows-build:
+    name: Windows build
+    runs-on: windows-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/windows -> target
+
+      - name: Test
+        run: cargo test --manifest-path apps/windows/Cargo.toml
+
+      - name: Build release
+        run: cargo build --release --manifest-path apps/windows/Cargo.toml
+
+      - name: Upload keyhush.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: keyhush-windows-x64
+          path: apps/windows/target/release/keyhush.exe
+          if-no-files-found: error
+          retention-days: 14
