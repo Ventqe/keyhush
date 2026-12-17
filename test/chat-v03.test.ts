@@ -353,7 +353,7 @@ test('a cap with unknown pricing prints a note once and still sends', async (t) 
   assert.ok(result.out.includes('spend cap 0.50 USD'));
 });
 
-test('/cost cap sets, shows, validates and removes a cap in the provider currency', async (t) => {
+test('/cost cap sets, shows, validates and removes a cap in the provider currency', async () => {
   const result = await run({
     lines: [
       '/cost cap',
@@ -402,7 +402,7 @@ test('a request that would pass a non-interactive cap stops before the provider 
   assert.ok(result.err.includes('/cost cap'));
 });
 
-test('a cap that is not exceeded allows the request', async (t) => {
+test('a cap that is not exceeded allows the request', async () => {
   const config: Config = {
     ...createDefaultConfig(),
     costCaps: { openai: 5 },
@@ -417,7 +417,7 @@ test('a cap that is not exceeded allows the request', async (t) => {
   assert.ok(!result.err.includes('spend cap'));
 });
 
-test('an interactive cap breach asks before going over and obeys yes or no', async (t) => {
+test('an interactive cap breach asks before going over and obeys yes or no', async () => {
   const config: Config = {
     ...createDefaultConfig(),
     costCaps: { openai: 0.000001 },
@@ -441,7 +441,7 @@ test('an interactive cap breach asks before going over and obeys yes or no', asy
   assert.ok(no.out.includes('Request stopped. Nothing was sent.'));
 });
 
-test('free local Ollama requests pass a cap and show as free', async (t) => {
+test('free local Ollama requests pass a cap and show as free', async () => {
   const config: Config = {
     ...withProvider(createDefaultConfig(), 'ollama', 'gemma4'),
     costCaps: { ollama: 0.01 },
@@ -458,7 +458,7 @@ test('free local Ollama requests pass a cap and show as free', async (t) => {
   assert.equal(result.err, '');
 });
 
-test('/clear keeps session spend totals and the cap guard', async (t) => {
+test('/clear keeps session spend totals and the cap guard', async () => {
   const result = await run({
     keys: { openai: fakeOpenAIKey() },
     lines: ['Hello', '/clear', '/cost', '/exit'],
