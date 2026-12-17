@@ -1,0 +1,338 @@
+import { createDefaultConfig, saveConfig, withProvider, type Config } from '../config/config.js';
+import { normalizeApiKey, type KeyStore, type ResolvedKey, type SaveKeyResult } from '../config/key-store.js';
+import type { ConfigPaths } from '../config/paths.js';
+import { describeError } from '../errors.js';
+import { OLLAMA_BASE_URL, PROVIDER_IDS, PROVIDERS, validateCustomBaseUrl } from '../providers/catalog.js';
+import type { OllamaStatus } from '../providers/ollama.js';
+import type { ModelInfo, ProviderId, Providers } from '../providers/types.js';
+import { CancelledError, type AskOptions, type Choice, type Prompter } from '../ui/prompt.js';
+import type { Style } from '../ui/style.js';
+
+export interface InitDeps {
+  existing: Config | null;
+  paths: ConfigPaths;
+  keys: KeyStore;
+  providers: Providers;
+  style: Style;
+  env?: NodeJS.ProcessEnv;
+  checkOllama?: () => Promise<OllamaStatus>;
+}
+
+const NON_CHAT_GROQ = /(?:whisper|orpheus|tts|prompt-guard)/i;
+
+function sourceLabel(info: ResolvedKey): string {
+  if (info.source === 'env') return `environment variable ${info.envVar ?? 'variable'}`;
+  if (info.source === 'keychain') return 'OS keychain';
+  return 'owner-only file fallback';
+}
+
+function prioritize(models: readonly ModelInfo[], preferred: string): ModelInfo[] {
+  return [...models].sort((a, b) => {
+    const aPreferred = a.id === preferred ? 1 : 0;
+    const bPreferred = b.id === preferred ? 1 : 0;
+    return bPreferred - aPreferred || a.id.localeCompare(b.id);
+  });
+}
+
+/** Guided setup. Returns true when a provider/model was saved. */
+export async function runInit(deps: InitDeps, prompter: Prompter): Promise<boolean> {
+  try {
+    return await initFlow(deps, prompter);
+  } catch (error) {
+    if (error instanceof CancelledError) {
+      prompter.say(`\n${deps.style.yellow('Setup cancelled.')}`);
+      return false;
+    }
+    const info = describeError(error);
+    prompter.say(`${deps.style.red('error:')} ${info.message}`);
+    if (info.hint) prompter.say(deps.style.dim(`  ${info.hint}`));
+    return false;
+  }
+}
+
+async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
+  const style = deps.style;
+  const existing = deps.existing ?? createDefaultConfig();
+  const say = (text = ''): void => prompter.say(text);
+
+  const ask = async (question: string, options?: AskOptions): Promise<string> => {
+    const answer = await prompter.ask(question, options);
+    if (answer === null) throw new CancelledError();
+    return answer;
+  };
+  const askSecret = async (question: string): Promise<string> => {
+    const answer = await prompter.askSecret(question);
+    if (answer === null) throw new CancelledError();
+    return answer;
+  };
+  const choose = async <T>(question: string, choices: readonly Choice<T>[], defaultIndex = 0): Promise<T> => {
+    const picked = await prompter.choose(question, choices, defaultIndex);
+    if (picked === null) throw new CancelledError();
+    return picked;
+  };
+
+  const askModelText = async (fallback: string): Promise<string> => {
+    for (;;) {
+      const raw = await ask(
+        fallback ? `Model ID [${fallback}]: ` : 'Model ID: ',
+        fallback ? { defaultValue: fallback } : {},
+      );
+      const trimmed = raw.trim();
+      if (trimmed && trimmed.length <= 300 && !/[\r\n]/.test(trimmed)) return trimmed;
+      say(style.red('Enter a valid model ID (one line, up to 300 characters).'));
+    }
+  };
+
+  const askModelChoice = async (models: readonly ModelInfo[], preferred: string, question: string): Promise<string> => {
+    const ordered = prioritize(models, preferred).slice(0, 12);
+    if (ordered.length === 0) return askModelText(preferred);
+    const choices: Choice<string>[] = ordered.map((model) => ({
+      label: model.id,
+      value: model.id,
+      ...(model.id === preferred ? { hint: 'recommended' } : model.free ? { hint: 'free' } : {}),
+    }));
+    choices.push({ label: 'Type another model ID', value: '__other__' });
+    const defaultIndex = Math.max(0, ordered.findIndex((model) => model.id === preferred));
+    const picked = await choose(question, choices, defaultIndex);
+    return picked === '__other__' ? askModelText(preferred) : picked;
+  };
+
+  say(style.bold('keyhush setup'));
+  say(style.dim('A key is saved in your OS keychain when available. It is never written into this project.'));
+  say();
+
+  const providerChoices: Choice<ProviderId>[] = PROVIDER_IDS.map((id) => ({
+    label: PROVIDERS[id].label,
+    value: id,
+    hint: PROVIDERS[id].access,
+  }));
+  const currentIndex = Math.max(0, PROVIDER_IDS.indexOf(existing.provider));
+  const provider = await choose('Choose a provider:', providerChoices, currentIndex);
+  say();
+
+  // ---------- Ollama: local, no key ----------
+  if (provider === 'ollama') {
+    say(style.dim(`Checking Ollama at ${OLLAMA_BASE_URL} ...`));
+    let status: OllamaStatus;
+    try {
+      status = deps.checkOllama ? await deps.checkOllama() : { running: false };
+    } catch {
+      status = { running: false };
+    }
+    if (!status.running) {
+      say(style.red(`Ollama is not running at ${OLLAMA_BASE_URL}.`));
+      say('Install it from https://ollama.com/download if needed, then start it with `ollama serve`.');
+      say('Run `keyhush init` again after Ollama is running.');
+      return false;
+    }
+    say(style.green(`Ollama is running${status.version ? ` (version ${status.version})` : ''}.`));
+
+    let models: ModelInfo[];
+    try {
+      models = await deps.providers.ollama.listModels();
+    } catch (error) {
+      const info = describeError(error);
+      say(`${style.red('error:')} ${info.message}`);
+      if (info.hint) say(style.dim(`  ${info.hint}`));
+      return false;
+    }
+    if (models.length === 0) {
+      say('Ollama is running, but it has no models installed.');
+      say('Add one first, for example: ollama pull gemma4');
+      say('Then run `keyhush init` again.');
+      return false;
+    }
+
+    const choices: Choice<string>[] = models.map((model) => ({ label: model.id, value: model.id }));
+    const previousIndex = Math.max(0, models.findIndex((model) => model.id === existing.models.ollama));
+    const chosen = await choose('Choose a local model:', choices, previousIndex);
+    const next = withProvider(existing, 'ollama', chosen);
+    await saveConfig(deps.paths, next);
+
+    say();
+    say(style.green('Setup complete.'));
+    say(`  provider  ${PROVIDERS.ollama.label}`);
+    say(`  model     ${chosen}`);
+    say('  key       no key needed');
+    say();
+    say('Run `keyhush` to start chatting.');
+    return true;
+  }
+
+  // ---------- Custom OpenAI-compatible endpoint ----------
+  if (provider === 'custom') {
+    let baseUrl = '';
+    for (;;) {
+      const raw = await ask('Base URL (OpenAI-compatible, usually ends in /v1): ');
+      const checked = validateCustomBaseUrl(raw);
+      if (checked.ok) {
+        baseUrl = checked.url;
+        break;
+      }
+      say(style.red(checked.error));
+    }
+
+    let existingInfo: ResolvedKey | null = null;
+    try {
+      existingInfo = await deps.keys.get('custom');
+    } catch {
+      existingInfo = null;
+    }
+
+    let rawKey = '';
+    for (;;) {
+      const promptText = existingInfo
+        ? `Paste a new API key (hidden, press Enter to keep ${existingInfo.secret.toString()}): `
+        : 'Paste an API key (hidden, press Enter to skip if the endpoint needs none): ';
+      const entered = (await askSecret(promptText)).trim();
+      if (!entered) {
+        rawKey = '';
+        break;
+      }
+      try {
+        rawKey = normalizeApiKey(entered);
+        break;
+      } catch (error) {
+        say(style.red(describeError(error).message));
+      }
+    }
+
+    let saveResult: SaveKeyResult | null = null;
+    if (rawKey) saveResult = await deps.keys.set('custom', rawKey);
+    const effective = await deps.keys.get('custom');
+
+    let listed: ModelInfo[] | null = null;
+    try {
+      listed = await deps.providers.custom.listModels({ apiKey: effective?.secret, baseUrl });
+    } catch (error) {
+      const info = describeError(error);
+      say(style.yellow('Could not list models from this endpoint:') + ` ${style.dim(info.message)}`);
+    }
+
+    let model: string;
+    if (listed && listed.length > 0) {
+      say(style.dim(`Found ${listed.length} model${listed.length === 1 ? '' : 's'} at ${new URL(baseUrl).host}.`));
+      model = await askModelChoice(listed, existing.models.custom ?? '', 'Choose a model:');
+    } else {
+      model = await askModelText(existing.models.custom ?? '');
+    }
+
+    const next: Config = { ...withProvider(existing, 'custom', model), customBaseUrl: baseUrl };
+    await saveConfig(deps.paths, next);
+
+    say();
+    say(style.green('Setup complete.'));
+    say(`  provider  ${PROVIDERS.custom.label}`);
+    say(`  endpoint  ${baseUrl}`);
+    say(`  model     ${model}`);
+    if (effective) say(`  key       ${effective.secret.toString()} (${sourceLabel(effective)})`);
+    else say('  key       no key (optional)');
+    if (saveResult?.source === 'file') {
+      say(style.yellow(`  note      OS keychain unavailable. Key saved to ${deps.paths.credentialsFile} with owner-only permissions (0600).`));
+    } else if (saveResult?.source === 'keychain' && effective?.source !== 'env') {
+      say(style.dim('  note      Stored in your OS keychain.'));
+    }
+    if (effective?.source === 'env') {
+      say(style.yellow(`  note      ${effective.envVar} is set and takes priority over saved keys.`));
+    }
+    say();
+    say('Run `keyhush` to start chatting.');
+    return true;
+  }
+
+  // ---------- Key-based cloud providers ----------
+  const meta = PROVIDERS[provider];
+  let existingInfo: ResolvedKey | null = null;
+  try {
+    existingInfo = await deps.keys.get(provider);
+  } catch {
+    existingInfo = null;
+  }
+
+  let rawKey = '';
+  for (;;) {
+    const kept = existingInfo ? `press Enter to keep ${existingInfo.secret.toString()}` : 'required';
+    const entered = (await askSecret(`Paste your ${meta.label} API key (hidden, ${kept}): `)).trim();
+    if (!entered) {
+      if (existingInfo) {
+        rawKey = '';
+        break;
+      }
+      say(style.red(`An API key is required for ${meta.label}.`));
+      continue;
+    }
+    try {
+      rawKey = normalizeApiKey(entered);
+      break;
+    } catch (error) {
+      say(style.red(describeError(error).message));
+    }
+  }
+
+  let saveResult: SaveKeyResult | null = null;
+  if (rawKey) saveResult = await deps.keys.set(provider, rawKey);
+  const effective = await deps.keys.get(provider);
+  if (!effective) {
+    say(style.red(`No ${meta.label} API key is available. Setup stopped.`));
+    return false;
+  }
+
+  const preferred = existing.models[provider] ?? meta.defaultModel ?? '';
+  let model: string;
+
+  if (provider === 'openrouter') {
+    try {
+      const listed = await deps.providers.openrouter.listModels();
+      const free = listed.filter((entry) => entry.free);
+      if (free.length > 0) {
+        say(style.dim(`OpenRouter lists ${free.length} free chat models. Showing up to 12; use /models in chat for the full list.`));
+        model = await askModelChoice(free, preferred, 'Choose a free OpenRouter model:');
+      } else {
+        say(style.yellow('OpenRouter did not list any free chat models right now.'));
+        model = await askModelText(preferred);
+      }
+    } catch (error) {
+      const info = describeError(error);
+      say(style.yellow('Saved the key, but could not list OpenRouter models:') + ` ${style.dim(info.message)}`);
+      model = await askModelText(preferred);
+    }
+  } else if (provider === 'groq') {
+    try {
+      const listed = await deps.providers.groq.listModels({ apiKey: effective.secret });
+      const chatModels = listed.filter((entry) => !NON_CHAT_GROQ.test(entry.id));
+      const pool = chatModels.length > 0 ? chatModels : listed;
+      if (pool.length > 0) {
+        model = await askModelChoice(pool, preferred, 'Choose a Groq model:');
+      } else {
+        model = await askModelText(preferred);
+      }
+    } catch (error) {
+      const info = describeError(error);
+      say(style.yellow('Saved the key, but Groq did not return a model list:') + ` ${style.dim(info.message)}`);
+      if (info.hint) say(style.dim(`  ${info.hint}`));
+      model = await askModelText(preferred);
+    }
+  } else {
+    model = await askModelText(preferred);
+  }
+
+  const next = withProvider(existing, provider, model);
+  await saveConfig(deps.paths, next);
+
+  say();
+  say(style.green('Setup complete.'));
+  say(`  provider  ${meta.label}`);
+  say(`  model     ${model}`);
+  say(`  key       ${effective.secret.toString()} (${sourceLabel(effective)})`);
+  if (saveResult?.source === 'file') {
+    say(style.yellow(`  note      OS keychain unavailable. Key saved to ${deps.paths.credentialsFile} with owner-only permissions (0600).`));
+  } else if (saveResult?.source === 'keychain' && effective.source !== 'env') {
+    say(style.dim('  note      Stored in your OS keychain.'));
+  }
+  if (effective.source === 'env') {
+    say(style.yellow(`  note      ${effective.envVar} is set and takes priority over saved keys.`));
+  }
+  say();
+  say('Run `keyhush` to start chatting.');
+  return true;
+}

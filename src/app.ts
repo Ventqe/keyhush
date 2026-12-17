@@ -1,0 +1,182 @@
+import { runChat } from './commands/chat.js';
+import { runInit } from './commands/init.js';
+import { loadConfig, saveConfig, type Config } from './config/config.js';
+import { createKeyStore } from './config/key-store.js';
+import { resolveConfigPaths, type ConfigPaths } from './config/paths.js';
+import { describeError } from './errors.js';
+import { createProviders, checkOllama } from './providers/index.js';
+import { PROVIDERS, parseProviderId } from './providers/catalog.js';
+import type { ProviderId } from './providers/types.js';
+import { ReadlineInput } from './ui/line-input.js';
+import { TerminalPrompter } from './ui/prompt.js';
+import { createStyle, type Style } from './ui/style.js';
+import { APP_NAME, VERSION } from './version.js';
+
+function helpText(): string {
+  return `${APP_NAME} v${VERSION} — private, bring-your-own-key AI chat for the terminal
+
+Usage
+  keyhush                 Start chatting (runs guided setup on first use)
+  keyhush chat            Start chatting
+  keyhush init            Guided setup: choose provider, paste a key (hidden), pick a model
+  keyhush login           Alias for init
+  keyhush logout [name]   Remove a saved API key (default: active provider)
+  keyhush --version       Show version
+  keyhush --help          Show this help
+
+Providers
+  openai, anthropic, gemini, groq, openrouter, ollama, custom
+
+Environment
+  KEYHUSH_<PROVIDER>_API_KEY   Provider key (wins over saved keys)
+  OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY
+  KEYHUSH_CUSTOM_API_KEY       Key for a custom endpoint (optional)
+  KEYHUSH_CONFIG_DIR           Config folder (refused if it is inside a Git repo)
+
+Inside chat, type /help for commands.
+`;
+}
+
+function printError(style: Style, error: unknown, write: (text: string) => void): void {
+  const info = describeError(error);
+  write(`${style.red('error: ')}${info.message}\n`);
+  if (info.hint) write(`${style.dim(`  ${info.hint}`)}\n`);
+}
+
+async function runInitWizard(paths: ConfigPaths, existing: Config | null): Promise<boolean> {
+  const style = createStyle(process.stdout, process.env);
+  const prompter = new TerminalPrompter(process.stdin, process.stdout, style);
+  const keys = createKeyStore(paths, { env: process.env });
+  const providers = createProviders();
+  return runInit(
+    {
+      existing,
+      paths,
+      keys,
+      providers,
+      style,
+      env: process.env,
+      checkOllama: () => checkOllama(fetch),
+    },
+    prompter,
+  );
+}
+
+async function runInitCommand(): Promise<number> {
+  const paths = await resolveConfigPaths();
+  const existing = await loadConfig(paths);
+  const ok = await runInitWizard(paths, existing);
+  return ok ? 0 : 1;
+}
+
+async function runLogoutCommand(arg: string | undefined): Promise<number> {
+  const paths = await resolveConfigPaths();
+  const config = await loadConfig(paths);
+
+  let provider: ProviderId;
+  if (arg) {
+    const parsed = parseProviderId(arg);
+    if (!parsed) {
+      process.stderr.write(`error: unknown provider: ${arg}\n  Choose one of: openai, anthropic, gemini, groq, openrouter, ollama, custom.\n`);
+      return 2;
+    }
+    provider = parsed;
+  } else {
+    if (!config) {
+      process.stderr.write('error: no provider is configured. Run `keyhush logout <provider>` or `keyhush init` first.\n');
+      return 1;
+    }
+    provider = config.provider;
+  }
+
+  const meta = PROVIDERS[provider];
+  if (!meta.requiresKey && !meta.keyOptional) {
+    process.stdout.write(`${meta.label} does not use an API key.\n`);
+    return 0;
+  }
+
+  const keys = createKeyStore(paths, { env: process.env });
+  const removed = await keys.delete(provider);
+  if (removed) {
+    process.stdout.write(`Removed the saved ${meta.label} API key from the OS keychain and the fallback file.\n`);
+  } else {
+    process.stdout.write(`No saved ${meta.label} API key was found.\n`);
+  }
+
+  const override = keys.envOverride(provider);
+  if (override) {
+    process.stdout.write(`Note: environment variable ${override.name} is still set. Unset it in your shell to remove that key too.\n`);
+  }
+  return 0;
+}
+
+async function runChatCommand(): Promise<number> {
+  const style = createStyle(process.stdout, process.env);
+  const paths = await resolveConfigPaths();
+  let config: Config | null = await loadConfig(paths);
+
+  if (!config) {
+    if (!(process.stdin.isTTY && process.stdout.isTTY)) {
+      process.stderr.write('No provider is configured yet. Run `keyhush init` in a terminal, then try again.\n');
+      return 1;
+    }
+    const ok = await runInitWizard(paths, null);
+    if (!ok) return 1;
+    config = await loadConfig(paths);
+    if (!config) {
+      process.stderr.write('No configuration was saved. Run `keyhush init` to try again.\n');
+      return 1;
+    }
+  }
+
+  const keys = createKeyStore(paths, { env: process.env });
+  const providers = createProviders();
+  const input = new ReadlineInput(process.stdin, process.stdout);
+
+  await runChat({
+    config,
+    keys,
+    providers,
+    saveConfig: (next) => saveConfig(paths, next),
+    input,
+    out: (text) => process.stdout.write(text),
+    err: (text) => process.stderr.write(text),
+    style,
+    checkOllama: () => checkOllama(fetch),
+  });
+  return 0;
+}
+
+/** Parse argv and run one command. Returns the process exit code. */
+export async function runCli(argv: readonly string[]): Promise<number> {
+  const args = [...argv];
+
+  if (args.includes('--version') || args.includes('-v') || args[0] === 'version') {
+    process.stdout.write(`${APP_NAME} ${VERSION}\n`);
+    return 0;
+  }
+  if (args.includes('--help') || args.includes('-h') || args[0] === 'help') {
+    process.stdout.write(helpText());
+    return 0;
+  }
+
+  const command = (args[0] ?? 'chat').toLowerCase();
+  try {
+    switch (command) {
+      case 'chat':
+        return await runChatCommand();
+      case 'init':
+      case 'login':
+        return await runInitCommand();
+      case 'logout':
+      case 'forget':
+        return await runLogoutCommand(args[1]);
+      default:
+        process.stderr.write(`error: unknown command: ${args[0]}\n\n${helpText()}`);
+        return 2;
+    }
+  } catch (error) {
+    printError(createStyle(process.stderr, process.env), error, (text) => process.stderr.write(text));
+    return 1;
+  }
+}
