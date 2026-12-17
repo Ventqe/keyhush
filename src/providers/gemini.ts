@@ -72,7 +72,12 @@ export function createGeminiProvider(fetchImpl: FetchLike): Provider {
       const body = {
         contents: request.messages.map((message) => ({
           role: message.role === 'assistant' ? 'model' : 'user',
-          parts: [{ text: message.content }],
+          parts: [
+            ...(message.images ?? []).map((image) => ({
+              inlineData: { mimeType: image.mimeType, data: image.dataBase64 },
+            })),
+            { text: message.content },
+          ],
         })),
       };
 
@@ -106,6 +111,21 @@ export function createGeminiProvider(fetchImpl: FetchLike): Provider {
           const errorMessage = errorMessageFrom(parsed);
           if (errorMessage) throw new ProviderError(`Gemini reported an error: ${errorMessage}`, { kind: 'stream' });
           if (!isRecord(parsed)) continue;
+
+          if (request.onUsage && isRecord(parsed.usageMetadata)) {
+            const meta = parsed.usageMetadata;
+            const usage: { promptTokens?: number; completionTokens?: number; totalTokens?: number } = {};
+            if (typeof meta.promptTokenCount === 'number' && Number.isFinite(meta.promptTokenCount)) {
+              usage.promptTokens = meta.promptTokenCount;
+            }
+            if (typeof meta.candidatesTokenCount === 'number' && Number.isFinite(meta.candidatesTokenCount)) {
+              usage.completionTokens = meta.candidatesTokenCount;
+            }
+            if (typeof meta.totalTokenCount === 'number' && Number.isFinite(meta.totalTokenCount)) {
+              usage.totalTokens = meta.totalTokenCount;
+            }
+            if (Object.keys(usage).length > 0) request.onUsage(usage);
+          }
 
           if (isRecord(parsed.promptFeedback) && typeof parsed.promptFeedback.blockReason === 'string') {
             throw new ProviderError(`Gemini blocked the prompt (${parsed.promptFeedback.blockReason}).`, {

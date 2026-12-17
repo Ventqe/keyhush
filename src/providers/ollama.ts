@@ -98,7 +98,13 @@ export function createOllamaProvider(fetchImpl: FetchLike): Provider {
             headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
             body: JSON.stringify({
               model: request.model,
-              messages: request.messages.map((message) => ({ role: message.role, content: message.content })),
+              messages: request.messages.map((message) => ({
+                role: message.role,
+                content: message.content,
+                ...(message.images && message.images.length > 0
+                  ? { images: message.images.map((image) => image.dataBase64) }
+                  : {}),
+              })),
               stream: true,
             }),
           },
@@ -137,7 +143,22 @@ export function createOllamaProvider(fetchImpl: FetchLike): Provider {
           if (isRecord(parsed.message) && typeof parsed.message.content === 'string' && parsed.message.content.length > 0) {
             onText(parsed.message.content);
           }
-          if (parsed.done === true) break;
+          if (parsed.done === true) {
+            if (request.onUsage) {
+              const prompt = parsed.prompt_eval_count;
+              const completion = parsed.eval_count;
+              const usage: { promptTokens?: number; completionTokens?: number; totalTokens?: number } = {};
+              if (typeof prompt === 'number' && Number.isFinite(prompt) && prompt >= 0) usage.promptTokens = prompt;
+              if (typeof completion === 'number' && Number.isFinite(completion) && completion >= 0) {
+                usage.completionTokens = completion;
+              }
+              if (usage.promptTokens !== undefined || usage.completionTokens !== undefined) {
+                usage.totalTokens = (usage.promptTokens ?? 0) + (usage.completionTokens ?? 0);
+                request.onUsage(usage);
+              }
+            }
+            break;
+          }
         }
       } catch (error) {
         if (request.signal?.aborted || isAbortError(error)) throw new RequestAbortedError();
