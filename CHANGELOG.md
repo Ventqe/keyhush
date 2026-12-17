@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-17
+
+### Added
+
+- Screen reader mode: turns off animated spinners and live redrawing, and prints plain text line by line with clean wrapping to the terminal width. No ANSI escape codes, cursor rewrites or block reprinting. The welcome banner, rounded input box, box drawing and padded tables are skipped; replies use plain left-aligned `you>` and `AI:` labels and `/help` reads as a clean list. Turn it on with `keyhush --accessible` (also `keyhush chat --accessible`, `keyhush serve --accessible`, `keyhush init --accessible`), `KEYHUSH_ACCESSIBLE=1` (`0`, `false`, `no` or `off` turns it off), or `/a11y on` in chat. `/a11y off` turns it off, `/a11y` shows the status, and the setting is saved as a non-secret `accessible` field in `config.json`. It applies to chat replies, `/compare`, `/duo`, `/swarm`, errors, cost cap warnings, one-shot/pipe output and `keyhush serve` pairing messages. `TERM=dumb` also skips spinner animations.
+- Colour accessibility: `NO_COLOR=1` (any non-empty `NO_COLOR`) disables all ANSI colour, cursor and box escape codes, uses the plain line input and turns off the spinner. New high contrast theme `/theme contrast` (alias `/theme high-contrast`) with explicit foreground and background colours that is readable on dark and light terminals. `/theme plain` stays; `/theme hush`, `/theme dark` and `/theme light` are unchanged.
+- Keyboard accessibility: `Ctrl+C` during a reply stops that reply cleanly and returns to the prompt without exiting keyhush; `Ctrl+C` at an empty prompt exits. `Tab` completes slash commands and arguments, including theme names, provider IDs, `/a11y on|off`, `/memory init`, `/models all`, `/cost cap|off`, and configured `provider:model` targets for `/compare`, `/duo` and `/swarm` (including after `|`, `,` or `->`), listing choices when there are several matches. `/compare`, `/duo`, `/swarm`, `/undo` and the `/swarm` `Run? [y/N]` prompt all work with the keyboard.
+- Plain-language errors: user-facing errors say what went wrong and the next step in one short message, replacing raw JSON, stack traces and raw provider codes with a readable sentence, optionally with cleaned detail after it. Covers missing key, rejected key, model not found, network failure, rate limit, Ollama not running and spend cap reached.
+- `keyhush serve --accessible` prints a plain line-by-line pairing message (provider, model, URL, pairing code and expiry) with no QR code, box drawing or ANSI colour.
+- `keyhush --help` documents `--accessible`, `KEYHUSH_ACCESSIBLE`, `NO_COLOR`, `/a11y`, `/theme contrast`, Tab completion and the updated `Ctrl+C` behaviour.
+- Unit and integration tests with fake keys and mocked providers for screen reader mode and `NO_COLOR=1` (no ANSI escapes, no spinner redraw), the `contrast` theme, banner skipping and wrapping, Tab completion suggestions, `Ctrl+C` cancelling a streaming reply while the app keeps running, plain-language error messages, keyboard `/swarm` `Run? [y/N]`, accessible serve pairing output and pipe mode.
+
+### Changed
+
+- Version bumped to 0.5.0.
+- `NO_COLOR` now also avoids the rounded input box and disables the spinner in pipe mode.
+- README command tables, an Accessibility section, storage notes and tested notes updated for v0.5.0. `docs/` website pages and `ROADMAP.md` are unchanged by this release.
+
+### Notes
+
+- v0.5.0 was checked with local tests, mocked providers and mocked terminal streams. A real screen reader (NVDA, JAWS, VoiceOver or Orca), a physical high contrast terminal, live provider accounts and a live Ollama server were not exercised here. Please report anything that reads badly or wraps awkwardly in your terminal.
+
 ## [0.4.0] - 2026-12-17
 
 ### Added

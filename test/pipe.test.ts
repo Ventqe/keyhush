@@ -77,6 +77,9 @@ interface RunOptions {
   keysError?: Error;
   cwd?: string;
   onChat?: ChatCallback;
+  accessible?: boolean;
+  env?: NodeJS.ProcessEnv;
+  columns?: number;
 }
 
 async function runPipe(t: TestContext, options: RunOptions = {}) {
@@ -100,7 +103,9 @@ async function runPipe(t: TestContext, options: RunOptions = {}) {
     stdout: out.output,
     stderr: err.output,
     cwd,
-    env: {},
+    env: options.env ?? {},
+    ...(options.accessible !== undefined ? { accessible: options.accessible } : {}),
+    ...(options.columns !== undefined ? { columns: options.columns } : {}),
     ...(options.paths ? { paths: options.paths } : {}),
   };
   const pipeOptions = options.omitConfig
@@ -389,4 +394,146 @@ test('pipe errors redact keys and handle empty replies and stops', async (t) => 
   assert.equal(stopped.code, 1);
   assert.equal(stopped.stdout, 'partial');
   assert.match(stopped.stderr, /Stopped\./);
+});
+
+test('screen reader mode in pipe prints plain wrapped lines with no ANSI, spinner or redraw', async (t) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const config: Config = { ...createDefaultConfig(), accessible: true };
+  const promise = runPipe(t, {
+    prompt: 'Explain',
+    stdoutIsTTY: true,
+    stderrIsTTY: true,
+    config,
+    columns: 32,
+    onChat: async (_request, onText) => {
+      await gate;
+      onText('# Title\n');
+      onText('This is a long sentence that should wrap cleanly inside the terminal width without breaking words awkwardly.\n');
+      onText('**bold** text\n');
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  release();
+  const result = await promise;
+
+  assert.equal(result.code, 0);
+  assert.ok(!result.stdout.includes('\x1b'));
+  assert.ok(!result.stdout.includes('\r'));
+  assert.ok(!result.stderr.includes('\x1b'));
+  assert.ok(!result.stderr.includes('\r'));
+  for (const word of SPINNER_WORDS) {
+    assert.ok(!result.stdout.includes(word));
+    assert.ok(!result.stderr.includes(word));
+  }
+  assert.ok(result.stdout.includes('Title'));
+  assert.ok(!result.stdout.includes('# Title'));
+  assert.ok(result.stdout.includes('bold text'));
+  assert.ok(!result.stdout.includes('**'));
+  const lines = result.stdout.trimEnd().split('\n');
+  assert.ok(lines.length >= 3);
+  for (const line of lines) assert.ok(line.length <= 32, `line too long: ${line}`);
+  assert.ok(lines.some((line) => line.includes('long sentence')));
+});
+
+test('KEYHUSH_ACCESSIBLE=1 and the accessible option both disable ANSI and spinner', async (t) => {
+  for (const variant of ['env', 'flag'] as const) {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const promise = runPipe(t, {
+      prompt: 'Hi',
+      stdoutIsTTY: true,
+      stderrIsTTY: true,
+      ...(variant === 'env' ? { env: { KEYHUSH_ACCESSIBLE: '1' } } : { accessible: true }),
+      onChat: async (_request, onText) => {
+        await gate;
+        onText('Hello **again**');
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    release();
+    const result = await promise;
+    assert.equal(result.code, 0);
+    assert.ok(!result.stdout.includes('\x1b'));
+    assert.ok(!result.stdout.includes('\r'));
+    assert.ok(!result.stderr.includes('\x1b'));
+    assert.ok(!result.stderr.includes('\r'));
+    for (const word of SPINNER_WORDS) assert.ok(!result.stderr.includes(word));
+    assert.equal(result.stdout, 'Hello again\n');
+  }
+});
+
+test('NO_COLOR and TERM=dumb disable ANSI and spinner in pipe mode', async (t) => {
+  for (const env of [{ NO_COLOR: '1' }, { TERM: 'dumb' }] as NodeJS.ProcessEnv[]) {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const promise = runPipe(t, {
+      prompt: 'Hello',
+      stdoutIsTTY: true,
+      stderrIsTTY: true,
+      env,
+      onChat: async (_request, onText) => {
+        await gate;
+        onText('Hi there');
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    release();
+    const result = await promise;
+    assert.equal(result.code, 0);
+    assert.ok(!result.stdout.includes('\x1b'));
+    assert.ok(!result.stdout.includes('\r'));
+    assert.ok(!result.stderr.includes('\x1b'));
+    assert.ok(!result.stderr.includes('\r'));
+    for (const word of SPINNER_WORDS) assert.ok(!result.stderr.includes(word));
+    assert.equal(result.stdout, 'Hi there\n');
+  }
+});
+
+test('accessible pipe errors and spend cap messages are plain single sentences without ANSI', async (t) => {
+  const config: Config = { ...createDefaultConfig(), accessible: true };
+  const noKey = await runPipe(t, {
+    prompt: 'Hello',
+    stdoutIsTTY: true,
+    stderrIsTTY: true,
+    config,
+    keys: {},
+  });
+  assert.equal(noKey.code, 1);
+  assert.ok(!noKey.stderr.includes('\x1b'));
+  assert.match(noKey.stderr, /No API key/);
+  assert.match(noKey.stderr, /keyhush init/);
+  assert.ok(!noKey.stderr.includes('\n  '));
+  assert.equal(noKey.stderr.trim().split('\n').length, 1);
+
+  const capped = await runPipe(t, {
+    prompt: 'Hello',
+    stdoutIsTTY: true,
+    stderrIsTTY: true,
+    config: withCostCap(config, 'openai', 0.000001),
+  });
+  assert.equal(capped.code, 1);
+  assert.ok(!capped.stderr.includes('\x1b'));
+  assert.match(capped.stderr, /spend cap/i);
+  assert.match(capped.stderr, /USD/);
+  assert.match(capped.stderr, /\/cost cap/);
+  assert.equal(capped.stderr.trim().split('\n').length, 1);
+
+  const nothing = await runPipe(t, {
+    prompt: '   ',
+    stdoutIsTTY: true,
+    stderrIsTTY: true,
+    env: { KEYHUSH_ACCESSIBLE: '1' },
+    config: null,
+  });
+  assert.equal(nothing.code, 2);
+  assert.ok(!nothing.stderr.includes('\x1b'));
+  assert.match(nothing.stderr, /Nothing to send/);
+  assert.equal(nothing.stderr.trim().split('\n').length, 1);
 });

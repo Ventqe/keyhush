@@ -1,15 +1,19 @@
+import { resolveAccessible } from './accessibility.js';
 import { runChat } from './commands/chat.js';
 import { runInit } from './commands/init.js';
 import { runPipeCommand } from './commands/pipe.js';
 import { runServeCommand } from './commands/serve.js';
-import { getTheme, loadConfig, saveConfig, type Config } from './config/config.js';
+import { getActiveModel, getTheme, loadConfig, saveConfig, type Config } from './config/config.js';
 import { createKeyStore } from './config/key-store.js';
 import { resolveConfigPaths, type ConfigPaths } from './config/paths.js';
-import { describeError } from './errors.js';
+import { describeError, formatErrorText } from './errors.js';
+import { configuredTargets, formatModelTarget } from './multimodel.js';
 import { createProviders, checkOllama } from './providers/index.js';
 import { PROVIDERS, parseProviderId } from './providers/catalog.js';
 import type { ProviderId } from './providers/types.js';
 import { createLineInput } from './ui/input-box.js';
+import type { LineInput } from './ui/line-input.js';
+import type { CompletionContext } from './ui/completion.js';
 import { TerminalPrompter } from './ui/prompt.js';
 import { createStyle, type Style } from './ui/style.js';
 import { APP_NAME, VERSION } from './version.js';
@@ -24,6 +28,7 @@ Usage
   keyhush ... | keyhush  One-shot: send piped text as the prompt
   keyhush serve           Phone chat page through this PC (this PC only by default)
   keyhush init            Guided setup: choose provider, paste a key (hidden), pick a model
+  keyhush --accessible    Start chatting in screen reader mode (works with chat, serve, init)
   keyhush login           Alias for init
   keyhush logout [name]   Remove a saved API key (default: active provider)
   keyhush --version       Show version
@@ -44,6 +49,7 @@ Serve options
   keyhush serve --lan          Listen on your local network (off by default)
   keyhush serve --host <addr>  Bind one address (default 127.0.0.1)
   keyhush serve --port <n>     Port to listen on (default 7575)
+  keyhush serve --accessible   Plain pairing message: no QR code, box or colour
   LAN mode uses plain HTTP and is not encrypted on Wi-Fi. Use a trusted Wi-Fi or
   Tailscale outside home. Never expose the port to the internet.
 
@@ -65,19 +71,31 @@ Environment
   OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY
   KEYHUSH_CUSTOM_API_KEY       Key for a custom endpoint (optional)
   KEYHUSH_CONFIG_DIR           Config folder (refused if it is inside a Git repo)
+  KEYHUSH_ACCESSIBLE=1         Screen reader mode: plain text, no animation or redraws (0/off turns it off)
+  NO_COLOR=1                   Turn off all colour and ANSI escapes
+  TERM=dumb                    Skips spinners and uses plain line input
+
+Accessibility
+  keyhush --accessible         Screen reader mode: plain line-by-line text, no spinner or box drawing
+  /a11y on | /a11y off         Inside chat: turn screen reader mode on or off, and save it
+  /theme contrast              High contrast theme for dark and light terminals (/theme plain stays)
+  Tab                          Complete slash commands and arguments
+  Ctrl+C                       Stop a streaming reply and return to the prompt. At an empty prompt, exit.
+  Ctrl+D                       Exit at an empty prompt
 
 Inside chat, type /help for commands, including /compare, /duo, /swarm, /undo, /memory, /image and /cost.
+Use /a11y on, /a11y off, /theme contrast, or /theme plain for accessibility options in chat.
 `;
 }
 
 function printError(style: Style, error: unknown, write: (text: string) => void): void {
   const info = describeError(error);
-  write(`${style.red('error: ')}${info.message}\n`);
-  if (info.hint) write(`${style.dim(`  ${info.hint}`)}\n`);
+  write(`${style.red('error: ')}${formatErrorText(info)}\n`);
 }
 
-async function runInitWizard(paths: ConfigPaths, existing: Config | null): Promise<boolean> {
-  const style = createStyle(process.stdout, process.env, existing ? getTheme(existing) : 'hush');
+async function runInitWizard(paths: ConfigPaths, existing: Config | null, accessibleFlag = false): Promise<boolean> {
+  const accessible = resolveAccessible(existing, process.env, accessibleFlag).enabled;
+  const style = createStyle(process.stdout, process.env, existing ? getTheme(existing) : 'hush', { accessible });
   const prompter = new TerminalPrompter(process.stdin, process.stdout, style);
   const keys = createKeyStore(paths, { env: process.env });
   const providers = createProviders();
@@ -95,11 +113,23 @@ async function runInitWizard(paths: ConfigPaths, existing: Config | null): Promi
   );
 }
 
-async function runInitCommand(): Promise<number> {
+async function runInitCommand(accessibleFlag = false): Promise<number> {
   const paths = await resolveConfigPaths();
   const existing = await loadConfig(paths);
-  const ok = await runInitWizard(paths, existing);
+  const ok = await runInitWizard(paths, existing, accessibleFlag);
   return ok ? 0 : 1;
+}
+
+function completionFor(config: Config): CompletionContext {
+  const targets: string[] = [];
+  const add = (provider: ProviderId, model: string | null): void => {
+    if (!model) return;
+    const label = formatModelTarget({ provider, model });
+    if (!targets.includes(label)) targets.push(label);
+  };
+  add(config.provider, getActiveModel(config));
+  for (const target of configuredTargets(config)) add(target.provider, target.model);
+  return { targets };
 }
 
 async function runLogoutCommand(arg: string | undefined): Promise<number> {
@@ -110,7 +140,7 @@ async function runLogoutCommand(arg: string | undefined): Promise<number> {
   if (arg) {
     const parsed = parseProviderId(arg);
     if (!parsed) {
-      process.stderr.write(`error: unknown provider: ${arg}\n  Choose one of: openai, anthropic, gemini, groq, openrouter, ollama, custom.\n`);
+      process.stderr.write(`error: unknown provider: ${arg}. Choose one of: openai, anthropic, gemini, groq, openrouter, ollama, custom.\n`);
       return 2;
     }
     provider = parsed;
@@ -143,7 +173,7 @@ async function runLogoutCommand(arg: string | undefined): Promise<number> {
   return 0;
 }
 
-async function runChatCommand(): Promise<number> {
+async function runChatCommand(accessibleFlag = false): Promise<number> {
   const paths = await resolveConfigPaths();
   let config: Config | null = await loadConfig(paths);
 
@@ -152,7 +182,7 @@ async function runChatCommand(): Promise<number> {
       process.stderr.write('No provider is configured yet. Run `keyhush init` in a terminal, then try again.\n');
       return 1;
     }
-    const ok = await runInitWizard(paths, null);
+    const ok = await runInitWizard(paths, null, accessibleFlag);
     if (!ok) return 1;
     config = await loadConfig(paths);
     if (!config) {
@@ -161,10 +191,15 @@ async function runChatCommand(): Promise<number> {
     }
   }
 
-  const style = createStyle(process.stdout, process.env, getTheme(config));
+  const resolution = resolveAccessible(config, process.env, accessibleFlag);
+  const accessible = resolution.enabled;
+  const style = createStyle(process.stdout, process.env, getTheme(config), { accessible });
   const keys = createKeyStore(paths, { env: process.env });
   const providers = createProviders();
-  const input = createLineInput(process.stdin, process.stdout, style);
+  const input: LineInput = createLineInput(process.stdin, process.stdout, style, process.env, {
+    accessible,
+    completion: completionFor(config),
+  });
 
   await runChat({
     config,
@@ -177,13 +212,21 @@ async function runChatCommand(): Promise<number> {
     style,
     columns: process.stdout.columns,
     checkOllama: () => checkOllama(fetch),
+    accessibleForced: resolution.forced,
+    recreateInput: ({ accessible: nextAccessible, style: nextStyle, completion }) =>
+      createLineInput(process.stdin, process.stdout, nextStyle, process.env, {
+        accessible: nextAccessible,
+        completion,
+      }),
   });
   return 0;
 }
 
 /** Parse argv and run one command. Returns the process exit code. */
 export async function runCli(argv: readonly string[]): Promise<number> {
-  const args = [...argv];
+  const rawArgs = [...argv];
+  const accessibleFlag = rawArgs.includes('--accessible');
+  const args = rawArgs.filter((arg) => arg !== '--accessible');
 
   if (args.includes('--version') || args.includes('-v') || args[0] === 'version') {
     process.stdout.write(`${APP_NAME} ${VERSION}\n`);
@@ -198,32 +241,36 @@ export async function runCli(argv: readonly string[]): Promise<number> {
   try {
     // No arguments: chat in a terminal, one-shot from piped stdin.
     if (first === undefined) {
-      if (process.stdin.isTTY) return await runChatCommand();
-      return await runPipeCommand('');
+      if (process.stdin.isTTY) return await runChatCommand(accessibleFlag);
+      return await runPipeCommand('', { accessible: accessibleFlag });
     }
     if (first.startsWith('-')) {
-      process.stderr.write(`error: unknown option: ${first}\n\n${helpText()}`);
+      process.stderr.write(
+        `error: unknown option: ${first}. Run \`keyhush --help\` to see valid options.\n\n${helpText()}`,
+      );
       return 2;
     }
 
     const command = first.toLowerCase();
     switch (command) {
       case 'chat':
-        return await runChatCommand();
+        return await runChatCommand(accessibleFlag);
       case 'serve':
-        return await runServeCommand(args.slice(1));
+        return await runServeCommand(args.slice(1), { accessible: accessibleFlag });
       case 'init':
       case 'login':
-        return await runInitCommand();
+        return await runInitCommand(accessibleFlag);
       case 'logout':
       case 'forget':
         return await runLogoutCommand(args[1]);
       default:
         // Anything else is a one-shot prompt: `keyhush "review this"`.
-        return await runPipeCommand(args.join(' '));
+        return await runPipeCommand(args.join(' '), { accessible: accessibleFlag });
     }
   } catch (error) {
-    printError(createStyle(process.stderr, process.env), error, (text) => process.stderr.write(text));
+    const accessible = resolveAccessible(null, process.env, accessibleFlag).enabled;
+    const style = createStyle(process.stderr, process.env, 'hush', { accessible });
+    printError(style, error, (text) => process.stderr.write(text));
     return 1;
   }
 }

@@ -1,3 +1,4 @@
+import { isDumbTerminal, resolveAccessible } from '../accessibility.js';
 import { getActiveModel, getCostCap, getTheme, loadConfig, type Config } from '../config/config.js';
 import { createKeyStore, type KeyStore, type ResolvedKey } from '../config/key-store.js';
 import { resolveConfigPaths, type ConfigPaths } from '../config/paths.js';
@@ -15,6 +16,7 @@ import { createStyle, type Style } from '../ui/style.js';
 export interface PipeOutput {
   write(text: string): unknown;
   isTTY?: boolean;
+  columns?: number;
 }
 
 export interface PipeCommandOptions {
@@ -28,6 +30,8 @@ export interface PipeCommandOptions {
   stderr?: PipeOutput;
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+  accessible?: boolean;
+  columns?: number;
 }
 
 /** Read all of stdin as UTF-8. A TTY is never read, so interactive use never blocks here. */
@@ -45,6 +49,52 @@ function formatMoney(amount: number, currency: string): string {
   return `${amount.toFixed(decimals)} ${currency}`;
 }
 
+/** Join what went wrong and the next step into one short line. */
+function joinErrorText(info: { message: string; hint?: string }): string {
+  if (!info.hint || info.message.includes(info.hint)) return info.message;
+  return `${info.message} ${info.hint}`;
+}
+
+/** Wrap one plain line to the terminal width without adding ANSI or control codes. */
+function wrapPlainLine(line: string, width: number): string {
+  if (width <= 0 || line.length <= width) return line;
+  const indent = /^\s*/.exec(line)?.[0] ?? '';
+  const words = line.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return line;
+  const out: string[] = [];
+  let current = indent;
+  for (const word of words) {
+    const candidate = current.trim().length === 0 ? `${current}${word}` : `${current} ${word}`;
+    if (candidate.length <= width) {
+      current = candidate;
+      continue;
+    }
+    if (current.trim().length > 0) {
+      out.push(current);
+      current = indent;
+    }
+    let rest = word;
+    while (current.length + rest.length > width) {
+      const room = Math.max(1, width - current.length);
+      out.push(`${current}${rest.slice(0, room)}`);
+      rest = rest.slice(room);
+      current = indent;
+    }
+    current = `${current}${rest}`;
+  }
+  if (current.length > 0) out.push(current);
+  return out.join('\n');
+}
+
+/** Wrap complete lines from a markdown stream, keeping trailing newlines. */
+function wrapPlainChunk(chunk: string, width: number): string {
+  if (!chunk) return '';
+  const parts = chunk.split('\n');
+  return parts
+    .map((line, index) => (index === parts.length - 1 && line === '' ? '' : wrapPlainLine(line, width)))
+    .join('\n');
+}
+
 /**
  * One-shot / pipe mode: send one prompt (plus optional piped stdin and
  * KEYHUSH.md context) to the configured provider, stream the reply to stdout
@@ -55,11 +105,18 @@ export async function runPipeCommand(prompt: string, options: PipeCommandOptions
   const cwd = options.cwd ?? process.cwd();
   const stdout: PipeOutput = options.stdout ?? process.stdout;
   const stderr: PipeOutput = options.stderr ?? process.stderr;
+  const flagAccessible = Boolean(options.accessible);
+  const envColumns = Number.parseInt(env.COLUMNS ?? '', 10);
+  const width = Math.max(
+    20,
+    options.columns ?? stdout.columns ?? (Number.isFinite(envColumns) && envColumns > 0 ? envColumns : 80),
+  );
 
-  let errStyle: Style = createStyle(stderr as { isTTY?: boolean }, env, 'hush');
+  let accessible = resolveAccessible(options.config ?? null, env, flagAccessible).enabled;
+  let errStyle: Style = createStyle(stderr as { isTTY?: boolean }, env, 'hush', { accessible });
   const errorLine = (message: string, hint?: string): void => {
-    stderr.write(`${errStyle.red('error: ')}${redactText(message)}\n`);
-    if (hint) stderr.write(`${errStyle.dim(`  ${redactText(hint)}`)}\n`);
+    const info = hint ? { message, hint } : { message };
+    stderr.write(`${errStyle.red('error: ')}${redactText(joinErrorText(info))}\n`);
   };
   let spinner: Spinner | null = null;
 
@@ -98,8 +155,9 @@ export async function runPipeCommand(prompt: string, options: PipeCommandOptions
       throw new KeyhushError('No provider is configured yet. Run `keyhush init` in a terminal, then try again.');
     }
 
-    errStyle = createStyle(stderr as { isTTY?: boolean }, env, getTheme(config));
-    const stdoutStyle = createStyle(stdout as { isTTY?: boolean }, env, getTheme(config));
+    accessible = resolveAccessible(config, env, flagAccessible).enabled;
+    errStyle = createStyle(stderr as { isTTY?: boolean }, env, getTheme(config), { accessible });
+    const stdoutStyle = createStyle(stdout as { isTTY?: boolean }, env, getTheme(config), { accessible });
 
     const providerId = config.provider;
     const meta = PROVIDERS[providerId];
@@ -137,11 +195,9 @@ export async function runPipeCommand(prompt: string, options: PipeCommandOptions
     const estimate = estimateRequest(providerId, model, messages);
     const cap = getCostCap(config, providerId);
     if (!estimate.known && cap !== undefined) {
-      stderr.write(
-        `${errStyle.dim(
-          `note: pricing for ${meta.label} / ${model} is unknown, so the spend cap was not checked.`,
-        )}\n`,
-      );
+      const note = `note: pricing for ${meta.label} / ${model} is unknown, so the spend cap was not checked.`;
+      if (accessible) stderr.write(`${wrapPlainChunk(note, width)}\n`);
+      else stderr.write(`${errStyle.dim(note)}\n`);
     }
     const capCheck = checkRequestAgainstCap({ cap, spent: 0, estimate });
     if (capCheck.checked && !capCheck.ok) {
@@ -161,16 +217,19 @@ export async function runPipeCommand(prompt: string, options: PipeCommandOptions
     // stderr and only when stdout is a terminal.
     const providers = options.providers ?? createProviders();
     const baseUrl = providerId === 'custom' ? config.customBaseUrl : undefined;
-    const spinnerEnabled = Boolean(stdout.isTTY);
-    const stderrStyle = createStyle(stderr as { isTTY?: boolean }, env, getTheme(config));
+    const spinnerEnabled =
+      Boolean(stdout.isTTY) && stdoutStyle.enabled && !accessible && !isDumbTerminal(env);
+    const stderrStyle = createStyle(stderr as { isTTY?: boolean }, env, getTheme(config), { accessible });
     spinner = new Spinner({
       out: (text) => {
         stderr.write(text);
       },
       enabled: spinnerEnabled,
       style: stderrStyle,
+      accessible,
     });
-    const ttyStream = spinnerEnabled ? new MarkdownStream(stdoutStyle) : null;
+    const lineMode = accessible || (Boolean(stdout.isTTY) && (spinnerEnabled || !stdoutStyle.enabled));
+    const ttyStream = lineMode ? new MarkdownStream(stdoutStyle) : null;
     let reply = '';
     let started = false;
     const beginReply = (): void => {
@@ -195,7 +254,7 @@ export async function runPipeCommand(prompt: string, options: PipeCommandOptions
           reply += delta;
           if (ttyStream) {
             const ready = ttyStream.write(delta);
-            if (ready) stdout.write(ready);
+            if (ready) stdout.write(accessible ? wrapPlainChunk(ready, width) : ready);
           } else {
             stdout.write(delta);
           }
@@ -220,7 +279,7 @@ export async function runPipeCommand(prompt: string, options: PipeCommandOptions
 
     if (ttyStream) {
       const tail = ttyStream.flush();
-      if (tail) stdout.write(tail);
+      if (tail) stdout.write(accessible ? wrapPlainChunk(tail, width) : tail);
     }
     if (!reply.endsWith('\n')) stdout.write('\n');
     return 0;

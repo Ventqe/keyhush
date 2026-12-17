@@ -13,7 +13,9 @@ import { THEME_NAMES, createStyle, isThemeName, parseThemeName } from '../src/ui
 import { makeSafePaths } from './helpers.js';
 
 test('theme names, aliases and labels are clear', () => {
-  assert.deepEqual([...THEME_NAMES], ['hush', 'dark', 'light', 'plain']);
+  assert.deepEqual([...THEME_NAMES], ['hush', 'dark', 'light', 'plain', 'contrast']);
+  assert.equal(parseThemeName('contrast'), 'contrast');
+  assert.equal(parseThemeName('High-Contrast'), 'contrast');
   assert.equal(isThemeName('hush'), true);
   assert.equal(isThemeName('neon'), false);
   assert.equal(parseThemeName('  DARK '), 'dark');

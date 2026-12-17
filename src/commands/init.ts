@@ -1,7 +1,7 @@
 import { createDefaultConfig, saveConfig, withProvider, type Config } from '../config/config.js';
 import { normalizeApiKey, type KeyStore, type ResolvedKey, type SaveKeyResult } from '../config/key-store.js';
 import type { ConfigPaths } from '../config/paths.js';
-import { describeError } from '../errors.js';
+import { describeError, formatErrorText } from '../errors.js';
 import { OLLAMA_BASE_URL, PROVIDER_IDS, PROVIDERS, validateCustomBaseUrl } from '../providers/catalog.js';
 import type { OllamaStatus } from '../providers/ollama.js';
 import type { ModelInfo, ProviderId, Providers } from '../providers/types.js';
@@ -44,8 +44,7 @@ export async function runInit(deps: InitDeps, prompter: Prompter): Promise<boole
       return false;
     }
     const info = describeError(error);
-    prompter.say(`${deps.style.red('error:')} ${info.message}`);
-    if (info.hint) prompter.say(deps.style.dim(`  ${info.hint}`));
+    prompter.say(`${deps.style.red('error:')} ${formatErrorText(info)}`);
     return false;
   }
 }
@@ -132,8 +131,7 @@ async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
       models = await deps.providers.ollama.listModels();
     } catch (error) {
       const info = describeError(error);
-      say(`${style.red('error:')} ${info.message}`);
-      if (info.hint) say(style.dim(`  ${info.hint}`));
+      say(`${style.red('error:')} ${formatErrorText(info)}`);
       return false;
     }
     if (models.length === 0) {
