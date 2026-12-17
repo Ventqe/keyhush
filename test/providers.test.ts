@@ -207,7 +207,7 @@ test('Groq uses its own endpoint and auth header for chat and model lists', asyn
   const { fetchImpl, calls } = mockFetch((url) => {
     if (url.endsWith('/models')) {
       return jsonResponse({
-        data: [{ id: 'openai/gpt-oss-20b' }, { id: 'openai/gpt-oss-120b' }, { id: 'openai/gpt-oss-20b' }],
+        data: [{ id: 'openai/gpt-oss-20b' }, { id: 'openai/gpt-oss-120b' }, { id: 'openai/gpt-oss-120b' }],
       });
     }
     return sseResponse(['data: {"choices":[{"delta":{"content":"fast"}}]}\n\ndata: [DONE]\n\n']);
@@ -591,6 +591,199 @@ test('custom endpoints use the configured base URL, are key-optional, and requir
     (error: unknown) => error instanceof ProviderError && error.kind === 'bad_request',
   );
   assert.equal(calls.length, 2);
+});
+
+test('OpenAI-compatible providers send image parts and report streamed usage', async () => {
+  const raw = fakeOpenAIKey();
+  const key = new Secret(raw);
+  const { fetchImpl, calls } = mockFetch(() =>
+    sseResponse([
+      'data: {"choices":[{"delta":{"content":"It is a cat"}}]}\n\n',
+      'data: {"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":7,"total_tokens":127}}\n\n',
+      'data: [DONE]\n\n',
+    ]),
+  );
+  const providers = createProviders(fetchImpl);
+  const usage: Array<Record<string, number | undefined>> = [];
+  const image = { name: 'cat.png', mimeType: 'image/png', dataBase64: 'iVBORw0KGgo=' };
+  const messages = [{ role: 'user' as const, content: 'What is this?', images: [image] }];
+
+  const chunks: string[] = [];
+  await providers.openai.chat(
+    {
+      model: 'gpt-6-luna',
+      apiKey: key,
+      messages,
+      onUsage: (value) => usage.push({ ...value }),
+    },
+    (text) => chunks.push(text),
+  );
+
+  assert.deepEqual(chunks, ['It is a cat']);
+  assert.deepEqual(usage, [{ promptTokens: 120, completionTokens: 7, totalTokens: 127 }]);
+  const body = bodyOf(calls[0]?.init);
+  assert.equal(body.stream, true);
+  assert.deepEqual(body.stream_options, { include_usage: true });
+  assert.deepEqual(body.messages, [
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'What is this?' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } },
+      ],
+    },
+  ]);
+  assert.ok(!String(calls[0]?.init?.body).includes(raw));
+});
+
+test('custom OpenAI-compatible endpoints accept images without stream_options', async () => {
+  const { fetchImpl, calls } = mockFetch(() =>
+    sseResponse(['data: {"choices":[{"delta":{"content":"seen"}}]}\n\ndata: [DONE]\n\n']),
+  );
+  const providers = createProviders(fetchImpl);
+  const chunks: string[] = [];
+  await providers.custom.chat(
+    {
+      model: 'local-vision',
+      baseUrl: 'http://127.0.0.1:1234/v1',
+      messages: [
+        {
+          role: 'user',
+          content: 'Describe this',
+          images: [{ name: 'a.jpg', mimeType: 'image/jpeg', dataBase64: 'AAAA' }],
+        },
+      ],
+    },
+    (text) => chunks.push(text),
+  );
+  assert.deepEqual(chunks, ['seen']);
+  const body = bodyOf(calls[0]?.init);
+  assert.equal('stream_options' in body, false);
+  assert.deepEqual(body.messages, [
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'Describe this' },
+        { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,AAAA' } },
+      ],
+    },
+  ]);
+});
+
+test('Anthropic sends image blocks and reports message usage', async () => {
+  const raw = 'sk-ant-api03-' + 'F4g5H6i7J8k9L0m1N2O3p4Q5r6S7T8u9' + '-mnop';
+  const key = new Secret(raw);
+  const { fetchImpl, calls } = mockFetch(() =>
+    sseResponse([
+      'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_1","usage":{"input_tokens":50}}}\n\n',
+      'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"A cat"}}\n\n',
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}\n\n',
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    ]),
+  );
+  const providers = createProviders(fetchImpl);
+  const usage: Array<Record<string, number | undefined>> = [];
+  const chunks: string[] = [];
+  await providers.anthropic.chat(
+    {
+      model: 'claude-haiku-5-5',
+      apiKey: key,
+      messages: [
+        {
+          role: 'user',
+          content: 'What is this?',
+          images: [{ name: 'cat.png', mimeType: 'image/png', dataBase64: 'iVBORw0KGgo=' }],
+        },
+      ],
+      onUsage: (value) => usage.push({ ...value }),
+    },
+    (text) => chunks.push(text),
+  );
+  assert.deepEqual(chunks, ['A cat']);
+  assert.deepEqual(usage, [{ promptTokens: 50 }, { completionTokens: 3 }]);
+  const body = bodyOf(calls[0]?.init);
+  assert.deepEqual(body.messages, [
+    {
+      role: 'user',
+      content: [
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } },
+        { type: 'text', text: 'What is this?' },
+      ],
+    },
+  ]);
+});
+
+test('Gemini sends inline image data and reports usage metadata', async () => {
+  const raw = fakeGeminiKey('8h7g');
+  const key = new Secret(raw);
+  const { fetchImpl, calls } = mockFetch(() =>
+    sseResponse([
+      'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"A dog"}]}}],"usageMetadata":{"promptTokenCount":30,"candidatesTokenCount":2,"totalTokenCount":32}}\n\n',
+    ]),
+  );
+  const providers = createProviders(fetchImpl);
+  const usage: Array<Record<string, number | undefined>> = [];
+  const chunks: string[] = [];
+  await providers.gemini.chat(
+    {
+      model: 'gemini-3.5-flash-lite',
+      apiKey: key,
+      messages: [
+        {
+          role: 'user',
+          content: 'What is this?',
+          images: [{ name: 'dog.webp', mimeType: 'image/webp', dataBase64: 'UklGRg==' }],
+        },
+      ],
+      onUsage: (value) => usage.push({ ...value }),
+    },
+    (text) => chunks.push(text),
+  );
+  assert.deepEqual(chunks, ['A dog']);
+  assert.deepEqual(usage, [{ promptTokens: 30, completionTokens: 2, totalTokens: 32 }]);
+  assert.deepEqual(bodyOf(calls[0]?.init).contents, [
+    {
+      role: 'user',
+      parts: [
+        { inlineData: { mimeType: 'image/webp', data: 'UklGRg==' } },
+        { text: 'What is this?' },
+      ],
+    },
+  ]);
+});
+
+test('Ollama sends images as base64 strings and reports done usage', async () => {
+  const { fetchImpl, calls } = mockFetch(() =>
+    new Response(
+      streamFromChunks([
+        '{"message":{"role":"assistant","content":"A bird"},"done":false}\n',
+        '{"done":true,"prompt_eval_count":22,"eval_count":4}\n',
+      ]),
+      { status: 200, headers: { 'content-type': 'application/x-ndjson' } },
+    ),
+  );
+  const providers = createProviders(fetchImpl);
+  const usage: Array<Record<string, number | undefined>> = [];
+  const chunks: string[] = [];
+  await providers.ollama.chat(
+    {
+      model: 'gemma4',
+      messages: [
+        {
+          role: 'user',
+          content: 'What is this?',
+          images: [{ name: 'bird.png', mimeType: 'image/png', dataBase64: 'iVBORw0KGgo=' }],
+        },
+      ],
+      onUsage: (value) => usage.push({ ...value }),
+    },
+    (text) => chunks.push(text),
+  );
+  assert.deepEqual(chunks, ['A bird']);
+  assert.deepEqual(usage, [{ promptTokens: 22, completionTokens: 4, totalTokens: 26 }]);
+  assert.deepEqual(bodyOf(calls[0]?.init).messages, [
+    { role: 'user', content: 'What is this?', images: ['iVBORw0KGgo='] },
+  ]);
 });
 
 test('sendFetch maps a hanging connection to a timeout and caller aborts to a stop error', async () => {
