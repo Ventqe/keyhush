@@ -82,16 +82,20 @@ interface ProviderReachState {
   models: ModelInfo[];
 }
 
+function makeCheck(name: string, ok: boolean, detail: string, nextStep?: string): DoctorCheck {
+  return {
+    name,
+    ok,
+    detail: redactText(detail),
+    ...(nextStep ? { nextStep: redactText(nextStep) } : {}),
+  };
+}
+
 /** Run every keyhush, config and provider check. Never throws on provider failures. */
 export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
   const checks: DoctorCheck[] = [];
   const push = (name: string, ok: boolean, detail: string, nextStep?: string): void => {
-    checks.push({
-      name,
-      ok,
-      detail: redactText(detail),
-      ...(nextStep ? { nextStep: redactText(nextStep) } : {}),
-    });
+    checks.push(makeCheck(name, ok, detail, nextStep));
   };
 
   // 1. keyhush version.
@@ -153,7 +157,23 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
   // counts only when a model was saved for it.
   const configured: ProviderId[] = [];
   const keyStates = new Map<ProviderId, ProviderKeyState>();
-  for (const id of PROVIDER_IDS) {
+  // Resolve all key-based providers concurrently, then keep PROVIDER_IDS order.
+  const resolvedStates = await Promise.all(
+    PROVIDER_IDS.map(async (id): Promise<{ id: ProviderId; state: ProviderKeyState | null }> => {
+      const meta = PROVIDERS[id];
+      const localNoKey = !meta.requiresKey && !meta.keyOptional;
+      if (localNoKey) return { id, state: null };
+      let state: ProviderKeyState = { info: null };
+      try {
+        state = { info: await options.keys.get(id) };
+      } catch (error) {
+        const info = describeError(error);
+        state = { info: null, problem: { message: info.message, ...(info.hint ? { hint: info.hint } : {}) } };
+      }
+      return { id, state };
+    }),
+  );
+  for (const { id, state } of resolvedStates) {
     const meta = PROVIDERS[id];
     const localNoKey = !meta.requiresKey && !meta.keyOptional;
     if (localNoKey) {
@@ -163,107 +183,106 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
       }
       continue;
     }
-
-    let state: ProviderKeyState = { info: null };
-    try {
-      state = { info: await options.keys.get(id) };
-    } catch (error) {
-      const info = describeError(error);
-      state = { info: null, problem: { message: info.message, ...(info.hint ? { hint: info.hint } : {}) } };
-    }
-    keyStates.set(id, state);
-    if (id === active || state.info !== null) configured.push(id);
+    const resolved = state ?? { info: null };
+    keyStates.set(id, resolved);
+    if (id === active || resolved.info !== null) configured.push(id);
   }
 
-  const reachStates = new Map<ProviderId, ProviderReachState>();
+  // Check each configured provider concurrently, then append its results in order.
+  const providerCheckGroups = await Promise.all(
+    configured.map(async (id): Promise<DoctorCheck[]> => {
+      const providerChecks: DoctorCheck[] = [];
+      const add = (name: string, ok: boolean, detail: string, nextStep?: string): void => {
+        providerChecks.push(makeCheck(name, ok, detail, nextStep));
+      };
+      const meta = PROVIDERS[id];
+      const label = meta.label;
+      const localNoKey = !meta.requiresKey && !meta.keyOptional;
+      const state = keyStates.get(id) ?? { info: null };
 
-  for (const id of configured) {
-    const meta = PROVIDERS[id];
-    const label = meta.label;
-    const localNoKey = !meta.requiresKey && !meta.keyOptional;
-    const state = keyStates.get(id) ?? { info: null };
-
-    // Key present.
-    if (localNoKey) {
-      push(`${label} key`, true, 'no key needed');
-    } else if (state.problem) {
-      push(
-        `${label} key`,
-        false,
-        state.problem.message,
-        state.problem.hint ?? 'Run `keyhush init` to check your setup.',
-      );
-    } else if (state.info) {
-      push(`${label} key`, true, `${state.info.secret.toString()} (${sourceLabel(state.info)})`);
-    } else if (meta.requiresKey) {
-      push(
-        `${label} key`,
-        false,
-        `No API key found for ${label}.`,
-        `Run \`keyhush init\` to save one, or set ${meta.apiKeyEnvVars.join(' or ')}.`,
-      );
-    } else {
-      push(`${label} key`, true, 'no key (optional)');
-    }
-
-    const keyMissing = meta.requiresKey && state.info === null;
-
-    // Reachable. This sends one model-list request to the provider only.
-    let reach: ProviderReachState = { ok: false, models: [] };
-    if (keyMissing) {
-      push(`${label} reachable`, false, 'Not checked because the key is missing.', 'Add the key first, then run /doctor again.');
-    } else if (id === 'custom' && !config.customBaseUrl) {
-      push(
-        `${label} reachable`,
-        false,
-        'No custom endpoint is configured.',
-        'Run `keyhush init` and choose Custom endpoint.',
-      );
-    } else {
-      try {
-        const listed = await options.providers[id].listModels({
-          ...(state.info ? { apiKey: state.info.secret } : {}),
-          ...(id === 'custom' && config.customBaseUrl ? { baseUrl: config.customBaseUrl } : {}),
-        });
-        reach = { ok: true, models: listed };
-        const count = listed.length;
-        push(`${label} reachable`, true, `${count} model${count === 1 ? '' : 's'} listed`);
-      } catch (error) {
-        const info = describeError(error);
-        const nextStep = info.hint ?? 'Check your connection and the endpoint, then run /doctor again.';
-        // describeError can include the hint inside the message; keep the line short.
-        let detail = info.message;
-        if (info.hint && detail.includes(info.hint)) {
-          const stripped = detail.replace(info.hint, '').trim();
-          if (stripped) detail = stripped;
-        }
-        push(`${label} reachable`, false, detail, nextStep);
+      // Key present.
+      if (localNoKey) {
+        add(`${label} key`, true, 'no key needed');
+      } else if (state.problem) {
+        add(
+          `${label} key`,
+          false,
+          state.problem.message,
+          state.problem.hint ?? 'Run `keyhush init` to check your setup.',
+        );
+      } else if (state.info) {
+        add(`${label} key`, true, `${state.info.secret.toString()} (${sourceLabel(state.info)})`);
+      } else if (meta.requiresKey) {
+        add(
+          `${label} key`,
+          false,
+          `No API key found for ${label}.`,
+          `Run \`keyhush init\` to save one, or set ${meta.apiKeyEnvVars.join(' or ')}.`,
+        );
+      } else {
+        add(`${label} key`, true, 'no key (optional)');
       }
-    }
-    reachStates.set(id, reach);
 
-    // Model valid.
-    const model = config.models[id] ?? meta.defaultModel ?? null;
-    if (!reach.ok) {
-      push(
-        `${label} model`,
-        false,
-        'Could not check the model because the provider was not reachable.',
-        'Fix the connection or key first, then run /doctor again.',
-      );
-    } else if (!model) {
-      push(`${label} model`, false, `No model is selected for ${label}.`, 'Run `keyhush init` to pick one.');
-    } else if (reach.models.some((listed) => modelMatches(model, listed))) {
-      push(`${label} model`, true, `\`${model}\` is available`);
-    } else {
-      push(
-        `${label} model`,
-        false,
-        `Model \`${model}\` is not listed by ${label}.`,
-        'Run /models to list models, then set one with /model <id>.',
-      );
-    }
-  }
+      const keyMissing = meta.requiresKey && state.info === null;
+
+      // Reachable. This sends one model-list request to the provider only.
+      let reach: ProviderReachState = { ok: false, models: [] };
+      if (keyMissing) {
+        add(`${label} reachable`, false, 'Not checked because the key is missing.', 'Add the key first, then run /doctor again.');
+      } else if (id === 'custom' && !config.customBaseUrl) {
+        add(
+          `${label} reachable`,
+          false,
+          'No custom endpoint is configured.',
+          'Run `keyhush init` and choose Custom endpoint.',
+        );
+      } else {
+        try {
+          const listed = await options.providers[id].listModels({
+            ...(state.info ? { apiKey: state.info.secret } : {}),
+            ...(id === 'custom' && config.customBaseUrl ? { baseUrl: config.customBaseUrl } : {}),
+          });
+          reach = { ok: true, models: listed };
+          const count = listed.length;
+          add(`${label} reachable`, true, `${count} model${count === 1 ? '' : 's'} listed`);
+        } catch (error) {
+          const info = describeError(error);
+          const nextStep = info.hint ?? 'Check your connection and the endpoint, then run /doctor again.';
+          // describeError can include the hint inside the message; keep the line short.
+          let detail = info.message;
+          if (info.hint && detail.includes(info.hint)) {
+            const stripped = detail.replace(info.hint, '').trim();
+            if (stripped) detail = stripped;
+          }
+          add(`${label} reachable`, false, detail, nextStep);
+        }
+      }
+
+      // Model valid.
+      const model = config.models[id] ?? meta.defaultModel ?? null;
+      if (!reach.ok) {
+        add(
+          `${label} model`,
+          false,
+          'Could not check the model because the provider was not reachable.',
+          'Fix the connection or key first, then run /doctor again.',
+        );
+      } else if (!model) {
+        add(`${label} model`, false, `No model is selected for ${label}.`, 'Run `keyhush init` to pick one.');
+      } else if (reach.models.some((listed) => modelMatches(model, listed))) {
+        add(`${label} model`, true, `\`${model}\` is available`);
+      } else {
+        add(
+          `${label} model`,
+          false,
+          `Model \`${model}\` is not listed by ${label}.`,
+          'Run /models to list models, then set one with /model <id>.',
+        );
+      }
+      return providerChecks;
+    }),
+  );
+  for (const group of providerCheckGroups) checks.push(...group);
 
   return { ok: checks.every((check) => check.ok), checks };
 }

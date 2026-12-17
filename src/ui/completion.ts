@@ -1,5 +1,7 @@
 /** Tab completion for chat slash commands and their arguments. */
 
+import { PROVIDER_IDS } from '../providers/catalog.js';
+
 export interface CompletionContext {
   /** Configured model targets in `provider:model` form. */
   targets?: readonly string[];
@@ -33,22 +35,7 @@ export const SLASH_COMMANDS: readonly string[] = [
   '/undo',
 ];
 
-const PROVIDER_OPTIONS: readonly string[] = [
-  'anthropic',
-  'cerebras',
-  'custom',
-  'deepseek',
-  'gemini',
-  'groq',
-  'llamacpp',
-  'lmstudio',
-  'mistral',
-  'ollama',
-  'openai',
-  'openrouter',
-  'together',
-  'xai',
-];
+const PROVIDER_OPTIONS: readonly string[] = [...PROVIDER_IDS].sort((a, b) => a.localeCompare(b));
 
 const THEME_OPTIONS: readonly string[] = ['hush', 'dark', 'light', 'plain', 'contrast'];
 

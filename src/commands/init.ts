@@ -3,7 +3,14 @@ import { formatKeyScan, scanSavedKeys, shouldSkipKeyScan } from '../config/key-s
 import { normalizeApiKey, type KeyStore, type ResolvedKey, type SaveKeyResult } from '../config/key-store.js';
 import type { ConfigPaths } from '../config/paths.js';
 import { describeError, formatErrorText } from '../errors.js';
-import { OLLAMA_BASE_URL, PROVIDER_IDS, PROVIDERS, validateCustomBaseUrl } from '../providers/catalog.js';
+import {
+  LOCAL_PROVIDER_IDS,
+  MORE_CLOUD_PROVIDER_IDS,
+  OLLAMA_BASE_URL,
+  POPULAR_PROVIDER_IDS,
+  PROVIDERS,
+  validateCustomBaseUrl,
+} from '../providers/catalog.js';
 import type { OllamaStatus } from '../providers/ollama.js';
 import type { ModelInfo, ProviderId, Providers } from '../providers/types.js';
 import { CancelledError, type AskOptions, type Choice, type Prompter } from '../ui/prompt.js';
@@ -22,6 +29,28 @@ export interface InitDeps {
 }
 
 const NON_CHAT_GROQ = /(?:whisper|orpheus|tts|prompt-guard)/i;
+
+/** Cloud providers that list models during setup (OpenRouter and Groq have their own flow). */
+const LISTING_CLOUD_PROVIDERS: ReadonlySet<ProviderId> = new Set<ProviderId>([
+  'deepseek',
+  'mistral',
+  'xai',
+  'together',
+  'cerebras',
+  'qwen',
+  'perplexity',
+  'cohere',
+  'fireworks',
+  'deepinfra',
+  'novita',
+  'hyperbolic',
+  'sambanova',
+  'nvidia',
+  'zai',
+  'moonshot',
+  'minimax',
+  'siliconflow',
+]);
 
 function sourceLabel(info: ResolvedKey): string {
   if (info.source === 'env') return `environment variable ${info.envVar ?? 'variable'}`;
@@ -112,13 +141,56 @@ async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
     say();
   }
 
-  const providerChoices: Choice<ProviderId>[] = PROVIDER_IDS.map((id) => ({
-    label: PROVIDERS[id].label,
-    value: id,
-    hint: PROVIDERS[id].access,
-  }));
-  const currentIndex = Math.max(0, PROVIDER_IDS.indexOf(existing.provider));
-  const provider = await choose('Choose a provider:', providerChoices, currentIndex);
+  // ---------- Provider menu (short first level so the list stays easy to scan) ----------
+  type ProviderMenuValue = ProviderId | 'more-providers' | 'local-providers';
+  const morePreview = MORE_CLOUD_PROVIDER_IDS.slice(0, 4)
+    .map((id) => PROVIDERS[id].label)
+    .join(', ');
+  const providerChoices: Choice<ProviderMenuValue>[] = [
+    ...POPULAR_PROVIDER_IDS.map((id): Choice<ProviderMenuValue> => ({
+      label: PROVIDERS[id].label,
+      value: id,
+      hint: PROVIDERS[id].access,
+    })),
+    {
+      label: 'More cloud providers',
+      value: 'more-providers',
+      hint: `${MORE_CLOUD_PROVIDER_IDS.length} providers: ${morePreview}, …`,
+    },
+    { label: 'Local models (no key)', value: 'local-providers', hint: 'Ollama, LM Studio, llama.cpp' },
+    { label: 'Custom endpoint', value: 'custom', hint: PROVIDERS.custom.access },
+  ];
+  let currentIndex = providerChoices.findIndex((choice) => choice.value === existing.provider);
+  if (currentIndex === -1) {
+    if (MORE_CLOUD_PROVIDER_IDS.includes(existing.provider)) {
+      currentIndex = providerChoices.findIndex((choice) => choice.value === 'more-providers');
+    } else if (LOCAL_PROVIDER_IDS.includes(existing.provider)) {
+      currentIndex = providerChoices.findIndex((choice) => choice.value === 'local-providers');
+    }
+  }
+  if (currentIndex === -1) currentIndex = 0;
+  const pickedMenu = await choose('Choose a provider:', providerChoices, currentIndex);
+  let provider: ProviderId;
+  if (pickedMenu === 'more-providers') {
+    const moreChoices: Choice<ProviderId>[] = MORE_CLOUD_PROVIDER_IDS.map((id) => ({
+      label: PROVIDERS[id].label,
+      value: id,
+      hint: PROVIDERS[id].access,
+    }));
+    const moreDefault = Math.max(0, MORE_CLOUD_PROVIDER_IDS.indexOf(existing.provider));
+    provider = await choose('Choose a cloud provider:', moreChoices, moreDefault);
+  } else if (pickedMenu === 'local-providers') {
+    const localChoices: Choice<ProviderId>[] = LOCAL_PROVIDER_IDS.map((id) => ({
+      label: PROVIDERS[id].label,
+      value: id,
+      hint: PROVIDERS[id].access,
+    }));
+    const localDefault = Math.max(0, LOCAL_PROVIDER_IDS.indexOf(existing.provider));
+    provider = await choose('Choose a local provider:', localChoices, localDefault);
+  } else {
+    // A typed value from a prompter can still be a direct provider id (used by tests and shortcuts).
+    provider = pickedMenu;
+  }
   say();
 
   // ---------- Local providers: no key ----------
@@ -339,13 +411,7 @@ async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
       if (info.hint) say(style.dim(`  ${info.hint}`));
       model = await askModelText(preferred);
     }
-  } else if (
-    provider === 'deepseek' ||
-    provider === 'mistral' ||
-    provider === 'xai' ||
-    provider === 'together' ||
-    provider === 'cerebras'
-  ) {
+  } else if (LISTING_CLOUD_PROVIDERS.has(provider)) {
     try {
       const listed = await deps.providers[provider].listModels({ apiKey: effective.secret });
       if (listed.length > 0) {

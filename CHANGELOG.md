@@ -24,6 +24,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `keyhush serve` keeps the one-use 5-minute pairing code, the lock after 5 wrong tries, SHA-256-only session token storage on the PC, and the `HttpOnly`, `SameSite=Strict` session cookie, and adds pairing rate limiting. `--lan` stays explicit opt-in, keys stay on the PC, and no key or masked key is sent to the browser.
 
+## [0.6.1] - 2026-12-17
+
+### Added
+
+- More cloud providers: Perplexity, Cohere, Fireworks AI, DeepInfra, Novita AI, Hyperbolic, SambaNova, NVIDIA NIM, Alibaba Qwen (DashScope international), Z.ai (GLM), Moonshot AI (Kimi), MiniMax and SiliconFlow, with streaming chat, model listing, setup in `keyhush init` and `/provider`, `/doctor` support and `/cost` rows. Base URLs, auth headers, default models, model-list endpoints and prices were checked against official provider documentation on 2026-12-17.
+  - Perplexity: `https://api.perplexity.ai/orchestrator/v1` (OpenAI-compatible Orchestrator API; older Sonar chat completions ended 2026-09-27), default `perplexity/sonar`, `KEYHUSH_PERPLEXITY_API_KEY` or `PERPLEXITY_API_KEY`, lists `/models`, pricing rows for `perplexity/sonar` and `perplexity/hydra-1-flash`.
+  - Cohere: dedicated v2 Chat adapter at `https://api.cohere.com` (`POST /v2/chat`, `Authorization: Bearer`, native `content-delta` and `message-end` SSE events), default `command-a-plus-05-2026`, `KEYHUSH_COHERE_API_KEY` or `COHERE_API_KEY`, lists chat models from `GET /v1/models?endpoint=chat`. Command A+ paid per-token pricing is not published (trial keys are free; production is contact sales), so `/cost` reports unknown for it; pricing rows exist for `command-a-03-2025` and `command-r7b-12-2024`.
+  - Fireworks AI: `https://api.fireworks.ai/inference/v1`, default `accounts/fireworks/models/glm-5p3-flash`, `KEYHUSH_FIREWORKS_API_KEY` or `FIREWORKS_API_KEY`, model list from the documented Gateway endpoint `GET https://api.fireworks.ai/v1/accounts/fireworks/models?filter=supports_serverless=true` (`models[]` with `name` and `displayName`), pricing rows for the default and `deepseek-v4p1-flash-1017`.
+  - DeepInfra: `https://api.deepinfra.com/v1/openai`, default `deepseek-ai/DeepSeek-V4-Flash-0731`, `KEYHUSH_DEEPINFRA_API_KEY` or `DEEPINFRA_API_KEY`, pricing row $0.06/$0.18 per million tokens.
+  - Novita AI: `https://api.novita.ai/openai/v1`, default `deepseek/deepseek-v4.1-flash`, `KEYHUSH_NOVITA_API_KEY` or `NOVITA_API_KEY`, pricing row $0.30/$1.20.
+  - Hyperbolic: current API at `https://api.hyperbolic.ai/inference/v1` (older `api.hyperbolic.xyz` is gone), default `glm-5.3-flash`, `KEYHUSH_HYPERBOLIC_API_KEY` or `HYPERBOLIC_API_KEY`, pricing rows for `glm-5.3-flash` and `deepseek-v4.1-flash`.
+  - SambaNova: `https://api.sambanova.ai/v1`, default `MiniMax-M3.1-Flash`, `KEYHUSH_SAMBANOVA_API_KEY` or `SAMBANOVA_API_KEY`, pricing rows for `MiniMax-M3.1-Flash`, `GLM-5.3` and `gpt-oss-120b`.
+  - NVIDIA NIM: `https://integrate.api.nvidia.com/v1`, default `nvidia/nemotron-3-ultra-550b-a55b`, `KEYHUSH_NVIDIA_API_KEY` or `NVIDIA_API_KEY`, no `stream_options` sent, pricing rows at 0 with a note that hosted prototyping is free and production needs NVIDIA AI Enterprise.
+  - Alibaba Qwen (DashScope international): `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`, default `qwen4-max`, `KEYHUSH_QWEN_API_KEY` or `DASHSCOPE_API_KEY`, model list from `GET https://dashscope-intl.aliyuncs.com/api/v1/models` (`output.models[]`), pricing rows for `qwen4-max` and `qwen3.8-max`.
+  - Z.ai (GLM): `https://api.z.ai/api/paas/v4`, default `glm-5.4`, `KEYHUSH_ZAI_API_KEY` or `ZAI_API_KEY`, model list from the OpenAI-style `GET /api/paas/v4/models` endpoint (Z.ai docs do not publish a list endpoint; it answers 401 without a key), pricing rows for `glm-5.4`, `glm-5.3-flash` and `glm-5.3`.
+  - Moonshot AI (Kimi): `https://api.moonshot.ai/v1`, default `kimi-k3.1-pro`, `KEYHUSH_MOONSHOT_API_KEY` or `MOONSHOT_API_KEY`, pricing rows for `kimi-k3.1-pro` and `kimi-k3`.
+  - MiniMax: `https://api.minimax.io/v1` (OpenAI-compatible endpoint), default `MiniMax-M4`, `KEYHUSH_MINIMAX_API_KEY` or `MINIMAX_API_KEY`, pricing rows for `MiniMax-M4` and `MiniMax-M3.1-Flash`.
+  - SiliconFlow: `https://api.siliconflow.com/v1` (international), default `deepseek-ai/DeepSeek-V4-Flash`, `KEYHUSH_SILICONFLOW_API_KEY` or `SILICONFLOW_API_KEY`, chat model list with `GET /models?sub_type=chat`, pricing rows for `DeepSeek-V4-Flash` and `DeepSeek-V4.1-Flash`.
+- Skipped GitHub Models: GitHub fully retired the playground, model catalog, inference API and BYOK on 2026-07-30, so there is no GitHub-token inference endpoint to add.
+- `keyhush init` provider menu: shows the nine most used cloud providers first, then **More cloud providers**, **Local models (no key)** and **Custom endpoint** submenus. Tab completion includes every provider id.
+- `/provider` and `/doctor` with many providers: keys are resolved in parallel, provider checks run concurrently, `/doctor` output keeps a stable order, and `/provider` sizes columns from the widest label and shortens very long model IDs.
+- Mocked-HTTP tests for every new provider (streaming chat, auth headers, request bodies, model-list parsing, Cohere v2 events, missing-key errors, key masking and usage), init menu and model selection, pricing rows, `/doctor` and `/provider` UI. Pricing tests cover unknown Cohere Command A+ pricing and NVIDIA's zero-cost prototyping rows.
+
+### Changed
+
+- Version bumped to 0.6.1 in `package.json`, `package-lock.json` and `src/version.ts`.
+- README provider table, provider notes and environment variables updated for the new providers and the skipped GitHub Models service.
+- `src/providers/cohere.ts` adds the dedicated Cohere v2 chat adapter; `src/providers/openai-compatible.ts` adds the Fireworks, Qwen and SiliconFlow model-list handling plus extra non-chat filtering. `docs/`, `ROADMAP.md` and `src/serve/` are unchanged by this release.
+
+### Notes
+
+- Checked on 2026-12-17 with typecheck, the full test suite, the secret scan and the build. Live API calls to the new providers were not exercised. Prices are editable estimates checked on 2026-12-17 and may change. Cohere's default model price is not published; NVIDIA hosted prototyping is free with rate limits and production needs an enterprise licence. Z.ai's model-list endpoint is not documented publicly, so `/models` and `/doctor` for Z.ai should be checked with a real key. Alibaba Qwen uses the legacy shared Singapore domain; a workspace-dedicated domain can be used through Custom endpoint.
+
 ## [0.6.0] - 2026-12-17
 
 ### Added

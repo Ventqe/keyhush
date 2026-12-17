@@ -683,10 +683,28 @@ linked docs before you rely on a free tier.
 | xAI (Grok) | Key required. Paid API. No free tier verified. | `grok-4.7` | `XAI_API_KEY` | [Models](https://docs.x.ai/developers/models) |
 | Together AI | Key required. Paid API. One free model listed (`Prism-ML/Ternary-Bonsai-27B`); account activation needed. | `MiniMaxAI/MiniMax-M3.1-Flash` | `TOGETHER_API_KEY` | [Available models](https://docs.together.ai/docs/serverless/models) |
 | Cerebras | Key required. Paid API. New accounts get $5 trial credits (payment method needed, expires after 30 days). | `qwen-3.8-27b` | `CEREBRAS_API_KEY` | [Model catalog](https://inference-docs.cerebras.ai/models/overview) |
+| Perplexity | Key required. Paid API (credits). No free tier verified. Uses the Orchestrator API; older Sonar chat completions ended 2026-09-27. | `perplexity/sonar` | `PERPLEXITY_API_KEY` | [Orchestrator quickstart](https://docs.perplexity.ai/docs/orchestrator/quickstart) |
+| Cohere | Key required. Free trial key available (rate-limited). Command A+ paid per-token price is not published; production needs contact sales. | `command-a-plus-05-2026` | `COHERE_API_KEY` | [v2 Chat streaming](https://docs.cohere.com/v2/reference/chat-stream) |
+| Fireworks AI | Key required. Paid API. No free tier verified. | `accounts/fireworks/models/glm-5p3-flash` | `FIREWORKS_API_KEY` | [OpenAI compatibility](https://docs.fireworks.ai/tools-sdks/openai-compatibility) |
+| DeepInfra | Key required. Paid API. No free tier verified. | `deepseek-ai/DeepSeek-V4-Flash-0731` | `DEEPINFRA_API_KEY` | [Chat overview](https://docs.deepinfra.com/chat/overview) |
+| Novita AI | Key required. Paid API with account credits. Some models may need account verification. | `deepseek/deepseek-v4.1-flash` | `NOVITA_API_KEY` | [API overview](https://docs.novita.ai/api-reference/api-reference-overview) |
+| Hyperbolic | Key required. Paid API. Personal accounts need the one-time Pro deposit ($5). | `glm-5.3-flash` | `HYPERBOLIC_API_KEY` | [Inference overview](https://www.hyperbolic.ai/docs/inference/overview) |
+| SambaNova | Key required. Free tier with daily limits; paid developer tier for higher limits. | `MiniMax-M3.1-Flash` | `SAMBANOVA_API_KEY` | [Quickstart](https://docs.sambanova.ai/cloud/docs/get-started/quickstart) |
+| NVIDIA NIM | Key required. Free hosted prototyping with rate limits; production use needs NVIDIA AI Enterprise. No published per-token price. | `nvidia/nemotron-3-ultra-550b-a55b` | `NVIDIA_API_KEY` | [LLM APIs](https://docs.api.nvidia.com/nim/reference/llm-apis) |
+| Alibaba Qwen (DashScope) | Key required. Paid API (Model Studio international, Singapore shared domain). | `qwen4-max` | `DASHSCOPE_API_KEY` | [OpenAI compatibility](https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope) |
+| Z.ai (GLM) | Key required. Paid API (Standard API key). | `glm-5.4` | `ZAI_API_KEY` | [API introduction](https://docs.z.ai/api-reference/introduction) |
+| Moonshot AI (Kimi) | Key required. Paid API; a minimum recharge is needed for international accounts. | `kimi-k3.1-pro` | `MOONSHOT_API_KEY` | [Chat API](https://platform.moonshot.ai/docs/api/chat) |
+| MiniMax | Key required. Paid API (pay-as-you-go balance). | `MiniMax-M4` | `MINIMAX_API_KEY` | [OpenAI SDK](https://platform.minimax.io/docs/api-reference/text-openai-api) |
+| SiliconFlow | Key required. Paid API (international console and key). | `deepseek-ai/DeepSeek-V4-Flash` | `SILICONFLOW_API_KEY` | [Chat completions](https://docs.siliconflow.com/en/api-reference/chat-completions/chat-completions) |
 | Ollama (local) | No key. Runs on your computer at `http://localhost:11434`. | A model you pulled, for example `gemma4` | none | [Ollama API](https://docs.ollama.com/api/chat) |
 | LM Studio (local) | No key. Runs on your computer at `http://localhost:1234/v1`. | A model loaded in LM Studio | none | [OpenAI compatibility](https://lmstudio.ai/docs/developer/openai-compat) |
 | llama.cpp (local) | No key. Runs on your computer at `http://localhost:8080/v1` by default. | A model served by llama-server | none | [Server README](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) |
 | Custom endpoint | Key optional. Any OpenAI-compatible endpoint. HTTPS only, except HTTP on loopback. | Any model the endpoint lists or you type | `KEYHUSH_CUSTOM_API_KEY` | [Custom endpoints](#custom-endpoints) |
+
+GitHub Models is not included. GitHub fully retired the Models playground,
+model catalog, inference API and BYOK on 2026-07-30
+([retirement notice](https://github.blog/changelog/2026-07-30-github-models-is-now-retired)),
+so there is no GitHub-token inference endpoint to call.
 
 How keys and defaults resolve:
 
@@ -694,24 +712,61 @@ How keys and defaults resolve:
   `KEYHUSH_GROQ_API_KEY`), then the standard env var in the table. A small set of
   aliases works in commands: `google` to `gemini`, `claude` to `anthropic`,
   `local` to `ollama`, `openai-compatible` to `custom`, `grok` to `xai`,
-  `together-ai` to `together`, `lm-studio` to `lmstudio`, and `llama.cpp` or
-  `llama-cpp` to `llamacpp`.
+  `together-ai` to `together`, `lm-studio` to `lmstudio`, `llama.cpp` or
+  `llama-cpp` to `llamacpp`, `pplx` to `perplexity`, `fireworks-ai` to
+  `fireworks`, `dashscope` or `alibaba` to `qwen`, `glm` or `zhipu` to `zai`,
+  `kimi` to `moonshot`, `nim` or `nvidia-nim` to `nvidia`, `novita-ai` to
+  `novita`, and `silicon-flow` to `siliconflow`.
 - Custom endpoints check only `KEYHUSH_CUSTOM_API_KEY`. They never borrow
   `OPENAI_API_KEY` or another provider's variable.
 - OpenRouter's model catalog is public. keyhush fetches it without your key; the
   key is sent only for chat. A model counts as free only when its prompt,
   completion and request prices are all zero.
-- Groq's setup lists models with your key and hides non-chat entries such as
-  Whisper, TTS and prompt guard. DeepSeek, Mistral, xAI, Together AI and Cerebras
-  also list chat models during setup and with `/models`; Mistral, xAI, Together
-  AI and Cerebras hide obvious non-chat models such as embeddings, image, audio
-  and video. OpenAI, Anthropic and Gemini let you type a model ID or use
-  `/models`.
-- DeepSeek uses `https://api.deepseek.com` (`/chat/completions` and `/models`).
-  Mistral uses `https://api.mistral.ai/v1`, xAI uses `https://api.x.ai/v1`,
-  Together AI uses `https://api.together.ai/v1`, and Cerebras uses
-  `https://api.cerebras.ai/v1`. All five send your key as
-  `Authorization: Bearer <key>` and stream replies from `/chat/completions`.
+- Most cloud providers list chat models during setup and with `/models`, using
+  one request to their model-list endpoint. Groq hides Whisper, TTS and prompt
+  guard; Mistral, xAI, Together AI, Cerebras, Perplexity, DeepInfra, Novita,
+  Hyperbolic, SambaNova, NVIDIA NIM, Z.ai, Moonshot AI, MiniMax and SiliconFlow
+  hide obvious non-chat entries such as embeddings, image, audio and video.
+  Fireworks AI uses its documented Gateway list
+  (`GET https://api.fireworks.ai/v1/accounts/fireworks/models?filter=supports_serverless=true`,
+  returning `models[]` with `name` and `displayName`). Alibaba Qwen uses the
+  DashScope list at `GET https://dashscope-intl.aliyuncs.com/api/v1/models`
+  (returning `output.models[]`). Cohere uses
+  `GET https://api.cohere.com/v1/models?endpoint=chat`. SiliconFlow asks for chat
+  models with `?sub_type=chat`. Z.ai does not publish a model-list endpoint in
+  its docs; keyhush calls its OpenAI-style `GET /api/paas/v4/models` endpoint
+  (it answers 401 without a key). OpenAI, Anthropic and Gemini let you type a
+  model ID or use `/models`.
+- DeepSeek, Mistral, xAI, Together AI, Cerebras, Perplexity, Fireworks AI,
+  DeepInfra, Novita AI, Hyperbolic, SambaNova, NVIDIA NIM, Alibaba Qwen, Z.ai,
+  Moonshot AI, MiniMax and SiliconFlow are OpenAI-compatible: they send your key
+  as `Authorization: Bearer <key>` and stream replies from `/chat/completions`.
+  Cohere uses the v2 Chat API (`POST https://api.cohere.com/v2/chat`) with its
+  own stream adapter because native v2 SSE events are not OpenAI-shaped. Base
+  URLs: DeepSeek `https://api.deepseek.com`, Mistral `https://api.mistral.ai/v1`,
+  xAI `https://api.x.ai/v1`, Together AI `https://api.together.ai/v1`, Cerebras
+  `https://api.cerebras.ai/v1`, Perplexity
+  `https://api.perplexity.ai/orchestrator/v1`, Fireworks AI
+  `https://api.fireworks.ai/inference/v1`, DeepInfra
+  `https://api.deepinfra.com/v1/openai`, Novita AI
+  `https://api.novita.ai/openai/v1`, Hyperbolic
+  `https://api.hyperbolic.ai/inference/v1`, SambaNova
+  `https://api.sambanova.ai/v1`, NVIDIA NIM `https://integrate.api.nvidia.com/v1`,
+  Alibaba Qwen `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`, Z.ai
+  `https://api.z.ai/api/paas/v4`, Moonshot AI `https://api.moonshot.ai/v1`,
+  MiniMax `https://api.minimax.io/v1`, and SiliconFlow
+  `https://api.siliconflow.com/v1`. Alibaba Qwen's shared domain is the legacy
+  Singapore endpoint; a workspace-dedicated domain also works through Custom
+  endpoint.
+- Cohere's default `command-a-plus-05-2026` has no published paid per-token
+  price (trial keys are free; production is contact sales), so `/cost` reports
+  unknown for it. Command A and Command R7B rows are included. NVIDIA NIM
+  hosted prototyping has no per-token price, so its rows are 0 with a note that
+  production needs NVIDIA AI Enterprise. No price is ever guessed.
+- `keyhush init` shows the nine most used cloud providers first, then **More
+  cloud providers**, **Local models (no key)** and **Custom endpoint**, so the
+  full list stays short and easy to scan. `/provider` lists all providers with
+  parallel key lookup and aligned columns.
 - Ollama, LM Studio and llama.cpp need no key. Ollama checks `GET /api/version`,
   lists installed models with `GET /api/tags`, and streams replies from
   `POST /api/chat` at `http://localhost:11434`. LM Studio and llama.cpp use the
@@ -751,7 +806,8 @@ Choose **Custom endpoint** in `keyhush init` and enter a base URL such as
 | Variable | What it does |
 | --- | --- |
 | `KEYHUSH_<PROVIDER>_API_KEY` | Namespaced key for any cloud provider, for example `KEYHUSH_DEEPSEEK_API_KEY` or `KEYHUSH_XAI_API_KEY`. Wins over saved keys |
-| `DEEPSEEK_API_KEY`, `MISTRAL_API_KEY`, `XAI_API_KEY`, `TOGETHER_API_KEY`, `CEREBRAS_API_KEY` | Standard keys for the new cloud providers (plus `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`) |
+| `DEEPSEEK_API_KEY`, `MISTRAL_API_KEY`, `XAI_API_KEY`, `TOGETHER_API_KEY`, `CEREBRAS_API_KEY` | Standard keys for the v0.6.0 cloud providers (plus `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`) |
+| `PERPLEXITY_API_KEY`, `COHERE_API_KEY`, `FIREWORKS_API_KEY`, `DEEPINFRA_API_KEY`, `NOVITA_API_KEY`, `HYPERBOLIC_API_KEY`, `SAMBANOVA_API_KEY`, `NVIDIA_API_KEY`, `DASHSCOPE_API_KEY`, `ZAI_API_KEY`, `MOONSHOT_API_KEY`, `MINIMAX_API_KEY`, `SILICONFLOW_API_KEY` | Standard keys for the v0.6.1 cloud providers. Each also accepts `KEYHUSH_<PROVIDER>_API_KEY` first |
 | `KEYHUSH_CUSTOM_API_KEY` | Optional key for a custom endpoint |
 | `KEYHUSH_SKIP_KEY_SCAN` | Set to `1` to skip the saved-key scan on first run and in `keyhush init` (same as `--skip-scan`) |
 | `KEYHUSH_CONFIG_DIR` | Config folder override (refused if it is inside a Git repo) |

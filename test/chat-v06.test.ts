@@ -85,7 +85,7 @@ test('/doctor in chat prints pass/fail lines for keyhush, config and the active 
   });
 
   assert.match(result.out, /Doctor/);
-  assert.match(result.out, /pass: keyhush - keyhush 0\.6\.0/);
+  assert.match(result.out, /pass: keyhush - keyhush 0\.6\.1/);
   assert.match(result.out, /pass: Node\.js -/);
   assert.match(result.out, /pass: config - valid \(provider: OpenAI, model: gpt-6-luna\)/);
   assert.match(result.out, /pass: OpenAI key - sk-\.\.\.4f2a \(OS keychain\)/);

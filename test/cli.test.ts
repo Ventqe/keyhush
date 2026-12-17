@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { helpText, runCli } from '../src/app.js';
 
-test('help documents pipe mode, version 0.6.0, accessibility and the new chat commands', () => {
+test('help documents pipe mode, version 0.6.1, accessibility and the new chat commands', () => {
   const text = helpText();
-  assert.match(text, /keyhush v0\.6\.0/);
+  assert.match(text, /keyhush v0\.6\.1/);
   assert.match(text, /git diff \| keyhush "review this"/);
   assert.match(text, /echo "explain this" \| keyhush/);
   assert.match(text, /Exit codes: 0 success, 1 error, 2 nothing to send/);

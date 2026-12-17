@@ -67,8 +67,10 @@ Multi-model chat commands
   /undo                Remove your last message and reply from conversation history
 
 Providers
-  openai, anthropic, gemini, groq, openrouter, deepseek, mistral, xai,
-  together, cerebras, ollama, lmstudio, llamacpp, custom
+  openai, anthropic, gemini, groq, openrouter, deepseek, mistral, xai, qwen,
+  together, cerebras, perplexity, cohere, fireworks, deepinfra, novita,
+  hyperbolic, sambanova, nvidia, zai, moonshot, minimax, siliconflow,
+  ollama, lmstudio, llamacpp, custom
   Cloud providers need an API key. Ollama, LM Studio (http://localhost:1234/v1)
   and llama.cpp (http://localhost:8080/v1) run locally and need no key.
 
@@ -76,6 +78,10 @@ Environment
   KEYHUSH_<PROVIDER>_API_KEY   Provider key (wins over saved keys)
   OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY
   DEEPSEEK_API_KEY, MISTRAL_API_KEY, XAI_API_KEY, TOGETHER_API_KEY, CEREBRAS_API_KEY
+  DASHSCOPE_API_KEY, PERPLEXITY_API_KEY, COHERE_API_KEY, FIREWORKS_API_KEY,
+  DEEPINFRA_API_KEY, NOVITA_API_KEY, HYPERBOLIC_API_KEY, SAMBANOVA_API_KEY,
+  NVIDIA_API_KEY, ZAI_API_KEY, MOONSHOT_API_KEY, MINIMAX_API_KEY,
+  SILICONFLOW_API_KEY
   KEYHUSH_CUSTOM_API_KEY       Key for a custom endpoint (optional)
   KEYHUSH_SKIP_KEY_SCAN=1      Skip the saved-key scan on first run and in init
   KEYHUSH_CONFIG_DIR           Config folder (refused if it is inside a Git repo)

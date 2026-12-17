@@ -1066,26 +1066,36 @@ class ChatSession {
   }
 
   private async listProviders(): Promise<void> {
-    this.out(`${this.style.bold('Providers')}\n`);
-    for (const id of PROVIDER_IDS) {
-      const meta = PROVIDERS[id];
-      const active = id === this.config.provider;
-      const model = this.config.models[id] ?? meta.defaultModel ?? '(no model)';
-      let keyText: string;
-      if (!meta.requiresKey && !meta.keyOptional) {
-        keyText = 'no key needed';
-      } else {
-        try {
-          const info = await this.keys.get(id);
-          keyText = info
-            ? `${info.secret.toString()} (${sourceLabel(info)})`
-            : meta.keyOptional
-              ? 'no key (optional)'
-              : 'no key';
-        } catch (error) {
-          keyText = `unavailable (${describeError(error).message})`;
+    // Resolve every key in parallel so /provider stays fast with many providers.
+    const entries = await Promise.all(
+      PROVIDER_IDS.map(async (id) => {
+        const meta = PROVIDERS[id];
+        const active = id === this.config.provider;
+        const model = this.config.models[id] ?? meta.defaultModel ?? '(no model)';
+        let keyText: string;
+        if (!meta.requiresKey && !meta.keyOptional) {
+          keyText = 'no key needed';
+        } else {
+          try {
+            const info = await this.keys.get(id);
+            keyText = info
+              ? `${info.secret.toString()} (${sourceLabel(info)})`
+              : meta.keyOptional
+                ? 'no key (optional)'
+                : 'no key';
+          } catch (error) {
+            keyText = `unavailable (${describeError(error).message})`;
+          }
         }
-      }
+        return { id, meta, active, model, keyText };
+      }),
+    );
+
+    this.out(`${this.style.bold('Providers')}\n`);
+    const labelWidth = Math.max(20, ...entries.map((entry) => entry.meta.label.length));
+    const modelWidth = Math.min(34, Math.max(26, ...entries.map((entry) => entry.model.length)));
+    for (const entry of entries) {
+      const { meta, active, model, keyText } = entry;
       if (this.style.accessible) {
         this.out(`* ${meta.label}${active ? ' (current)' : ''}\n`);
         this.out(`  Model: ${model}\n`);
@@ -1093,9 +1103,10 @@ class ChatSession {
         continue;
       }
       const marker = active ? this.style.green('*') : ' ';
-      const label = meta.label.padEnd(20);
+      const label = meta.label.padEnd(labelWidth);
+      const shownModel = model.length > modelWidth ? `${model.slice(0, modelWidth - 1)}…` : model;
       this.out(
-        `${marker} ${label} ${this.style.dim('model:')} ${model.padEnd(26)} ${this.style.dim('key:')} ${redactText(keyText)}\n`,
+        `${marker} ${label} ${this.style.dim('model:')} ${shownModel.padEnd(modelWidth)} ${this.style.dim('key:')} ${redactText(keyText)}\n`,
       );
     }
     this.out(`${this.style.dim('Use /provider <name> to switch.')}\n`);
