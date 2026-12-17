@@ -1,0 +1,51 @@
+name: Bug report
+description: Report something that does not work as expected.
+title: "[bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not include API keys, tokens, or private chat content.**
+        Remove anything sensitive before you post. For security problems, use the private advisory link on the new issue page instead of a public issue.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `keyhush init`
+        2. Choose ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: keyhush version
+      description: Output of `keyhush --version`
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS and Node.js version
+      placeholder: "e.g. Ubuntu 24.04, Node 22.11"
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: Provider and model
+      placeholder: "e.g. Groq, openai/gpt-oss-120b (or Ollama, custom, ...)"
+  - type: textarea
+    id: output
+    attributes:
+      label: Error output or logs (redacted)
+      description: Remove keys and private data first. keyhush masks keys in its own errors, but check anything you paste.
+      render: text

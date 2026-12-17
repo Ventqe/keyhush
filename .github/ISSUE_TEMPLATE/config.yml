@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/Ventqe/keyhush/security/advisories/new
+    about: Do not open a public issue for security problems. Report them here with GitHub private vulnerability reporting.
+  - name: Read the security policy and README
+    url: https://github.com/Ventqe/keyhush/blob/main/SECURITY.md
+    about: Learn how keyhush handles keys, what leaves your machine, and what is out of scope.

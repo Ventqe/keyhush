@@ -1,0 +1,42 @@
+name: Feature request
+description: Suggest an improvement for keyhush.
+title: "[feature]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not include API keys, tokens, or private data.**
+        keyhush keeps security and privacy first. Requests that add telemetry, analytics, proxies, or key storage inside a project will not be accepted.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe your use case and why the current behavior is not enough.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: What would you like keyhush to do?
+      description: Describe the change in behavior. Include example commands or output if useful.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+      description: Other tools, flags, or workflows you tried.
+  - type: input
+    id: provider
+    attributes:
+      label: Provider or platform
+      placeholder: "e.g. a new provider, Linux keychain, Windows, ..."
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues and did not find this request.
+          required: true
+        - label: This request does not need secrets, telemetry, or a proxy.
+          required: true

@@ -1,0 +1,30 @@
+#!/bin/sh
+# keyhush pre-push hook: scans commits that are about to be pushed for secrets.
+# Enable it once per clone with: npm run hooks:install
+set -eu
+
+root=$(git rev-parse --show-toplevel)
+scanner="$root/scripts/scan-secrets.mjs"
+if [ ! -f "$scanner" ]; then
+  echo "keyhush pre-push: scanner not found at $scanner. Push blocked." >&2
+  exit 1
+fi
+
+zero=0000000000000000000000000000000000000000
+status=0
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$local_sha" = "$zero" ]; then
+    continue # deleting a remote branch: nothing new to scan
+  fi
+  if [ "$remote_sha" = "$zero" ]; then
+    node "$scanner" --revs "$local_sha" --not --remotes || status=1
+  else
+    node "$scanner" --revs "${remote_sha}..${local_sha}" || status=1
+  fi
+done
+
+if [ "$status" -ne 0 ]; then
+  echo "keyhush pre-push: secret scan failed. Push stopped. Remove the secret, rotate it, then try again." >&2
+fi
+exit "$status"
