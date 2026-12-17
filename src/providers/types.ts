@@ -2,9 +2,26 @@ import type { Secret } from '../security/secrets.js';
 
 export type ProviderId = 'openai' | 'anthropic' | 'gemini' | 'groq' | 'openrouter' | 'ollama' | 'custom';
 
+export interface ImagePart {
+  /** File name, shown in the terminal only. */
+  name: string;
+  /** Detected image type, for example image/png. */
+  mimeType: string;
+  /** Raw base64 data, without the data: URL prefix. */
+  dataBase64: string;
+}
+
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
+  /** Local images attached to this message. Sent only to the provider. */
+  images?: readonly ImagePart[];
+}
+
+export interface ChatUsage {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
 }
 
 export interface ModelInfo {
@@ -23,6 +40,8 @@ export interface ChatRequest extends ProviderAuth {
   model: string;
   messages: readonly ChatMessage[];
   signal?: AbortSignal;
+  /** Called when the provider reports token usage for this request. */
+  onUsage?: (usage: ChatUsage) => void;
 }
 
 export type TextHandler = (text: string) => void;

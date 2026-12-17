@@ -16,6 +16,8 @@ export interface Config {
   customBaseUrl?: string;
   /** Terminal colour theme. Missing means the default hush teal theme. */
   theme?: ThemeName;
+  /** Optional per-provider spend caps in the provider's currency. Non-secret. */
+  costCaps?: Partial<Record<ProviderId, number>>;
 }
 
 export function createDefaultConfig(): Config {
@@ -75,6 +77,25 @@ export function validateConfig(value: unknown): Config {
       throw new ConfigError('The config file has an unknown theme. Use /theme in chat to pick hush, dark, light or plain.');
     }
     config.theme = value.theme;
+  }
+
+  if (value.costCaps !== undefined) {
+    if (!isRecord(value.costCaps)) {
+      throw new ConfigError('The config file has an invalid spend cap. Use /cost cap <amount> in chat to set one.');
+    }
+    const caps: Partial<Record<ProviderId, number>> = {};
+    for (const [key, cap] of Object.entries(value.costCaps)) {
+      if (!isProviderId(key)) {
+        throw new ConfigError('The config file has a spend cap for an unknown provider. Use /cost cap <amount> in chat to set one.');
+      }
+      if (typeof cap !== 'number' || !Number.isFinite(cap) || cap <= 0 || cap > MAX_COST_CAP) {
+        throw new ConfigError(
+          `The config file has an invalid spend cap for ${key}. Use /cost cap <amount> in chat to set a cap between 0 and ${MAX_COST_CAP}.`,
+        );
+      }
+      caps[key] = cap;
+    }
+    if (Object.keys(caps).length > 0) config.costCaps = caps;
   }
 
   return config;
@@ -140,6 +161,34 @@ export function getTheme(config: Config): ThemeName {
 /** Save a terminal theme in the config. */
 export function withTheme(config: Config, theme: ThemeName): Config {
   return { ...config, theme };
+}
+
+/** Largest spend cap allowed in config.json. */
+export const MAX_COST_CAP = 1_000_000;
+
+/** The saved spend cap for a provider, or undefined when none is set. */
+export function getCostCap(config: Config, provider: ProviderId): number | undefined {
+  return config.costCaps?.[provider];
+}
+
+/**
+ * Set or remove a provider's spend cap. Passing undefined, 0 or a negative
+ * number removes the cap. Other values must be finite and between 0 and 1_000_000.
+ */
+export function withCostCap(config: Config, provider: ProviderId, cap: number | undefined): Config {
+  const caps: Partial<Record<ProviderId, number>> = { ...(config.costCaps ?? {}) };
+  if (cap === undefined || cap === 0 || (Number.isFinite(cap) && cap < 0)) {
+    delete caps[provider];
+  } else {
+    if (typeof cap !== 'number' || !Number.isFinite(cap) || cap <= 0 || cap > MAX_COST_CAP) {
+      throw new ConfigError(`A spend cap must be a plain number between 0 and ${MAX_COST_CAP}. Run /cost cap <amount> in chat.`);
+    }
+    caps[provider] = cap;
+  }
+  const next: Config = { ...config };
+  if (Object.keys(caps).length > 0) next.costCaps = caps;
+  else delete next.costCaps;
+  return next;
 }
 
 /** True if the provider has enough non-secret config to be selected. Keys are checked separately. */
