@@ -75,7 +75,7 @@ interface Assets {
   html: Buffer;
   css: Buffer;
   js: Buffer;
-  jpg: Buffer;
+  png: Buffer;
 }
 
 interface PublicState {
@@ -103,13 +103,13 @@ class HttpError extends Error {
 async function loadAssets(): Promise<Assets> {
   const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'assets');
   try {
-    const [html, css, js, jpg] = await Promise.all([
+    const [html, css, js, png] = await Promise.all([
       readFile(path.join(dir, 'index.html')),
       readFile(path.join(dir, 'app.css')),
       readFile(path.join(dir, 'app.js')),
-      readFile(path.join(dir, 'hush.jpg')),
+      readFile(path.join(dir, 'hush.png')),
     ]);
-    return { html, css, js, jpg };
+    return { html, css, js, png };
   } catch {
     throw new KeyhushError('Could not load the phone page files. The keyhush install may be incomplete.');
   }
@@ -837,8 +837,8 @@ export async function startServeServer(options: ServeServerOptions): Promise<Ser
         sendBuffer(res, 200, assets.js, 'text/javascript; charset=utf-8', {}, headOnly);
         return;
       }
-      if (pathname === '/hush.jpg') {
-        sendBuffer(res, 200, assets.jpg, 'image/jpeg', {}, headOnly);
+      if (pathname === '/hush.png') {
+        sendBuffer(res, 200, assets.png, 'image/png', {}, headOnly);
         return;
       }
     }
