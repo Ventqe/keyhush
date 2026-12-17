@@ -76,7 +76,7 @@ npx github:Ventqe/keyhush
 If you run `keyhush` in a terminal with no config yet, setup starts on its own.
 In a pipe, it stops and tells you to run `keyhush init`.
 
-> **Release status:** v0.3.0 is on GitHub, not on npm yet. Use
+> **Release status:** v0.4.0 is on GitHub, not on npm yet. Use
 > `npx github:Ventqe/keyhush` (npm builds it on first run). After the owner
 > publishes to npm, `npx keyhush` and `npm install -g keyhush` will work too.
 
@@ -156,8 +156,8 @@ with `/help`, `/clear`, `/status`, `/provider [name]`, `/model [id]` and
 `/models [all]`. The settings button opens provider and model controls. Changes
 on the phone save the same config as the CLI and keep the conversation history.
 `/exit` and `/quit` are not needed: tap **Unpair this phone** to end the session.
-The phone page does not have `/memory`, `/image`, `/cost` or `/theme`; use the
-terminal for those.
+The phone page does not have `/memory`, `/image`, `/cost`, `/theme`, `/compare`,
+`/duo`, `/swarm` or `/undo`; use the terminal for those.
 
 **Read this before you use `--lan`.**
 
@@ -201,7 +201,7 @@ change the model with `/model`.
 Free tiers change. Check the provider's docs before you rely on one. Use
 `/models` to see what your key can access today.
 
-## What you can do today (v0.3.0)
+## What you can do today (v0.4.0)
 
 Simple by default. Start with `keyhush init`, then `keyhush`, and chat. The rest
 is there when you want it.
@@ -238,7 +238,11 @@ Inside chat:
 | `/memory [init]` | Show whether a `KEYHUSH.md` memory file is loaded, or create a starter `KEYHUSH.md` in the current folder |
 | `/image <path>` | Attach a local image (PNG, JPEG, GIF or WebP, up to 5 MB) to the next message for vision models |
 | `/cost [cap <amount>\|off]` | Show estimated session tokens and cost, or set or clear a spend cap in the provider's currency (plain number, for example `/cost cap 0.50`) |
-| `/clear` | Clear the conversation and remove any attached image |
+| `/compare [question]` | Send one question to two models at once. `/compare a \| b` sets a pair; `/compare a, b :: question` runs an explicit pair; plain `/compare question` uses the remembered pair or the current model plus another ready model |
+| `/duo [task]` | One model writes, a second checks for mistakes and gives a verdict and fixes. `/duo writer \| checker` sets the pair; `/duo writer \| checker :: task` runs an explicit pair |
+| `/swarm [task]` | Send a task to 3 or more models in parallel, then one model merges the answers. Shows cost estimates first and asks `Run? [y/N]`; `/swarm m1 \| m2 \| m3` sets the workers |
+| `/undo` | Remove your last message and the assistant reply from conversation history, including after `/compare`, `/duo` or `/swarm` |
+| `/clear` | Clear the conversation, undo history and any attached image |
 | `/exit`, `/quit` | Quit |
 
 - `Ctrl+C` while a reply is streaming stops the reply and discards the partial
@@ -249,9 +253,9 @@ Inside chat:
   `printf 'Explain rust ownership\n/exit\n' | keyhush chat`. A bare `keyhush`
   with piped stdin is one-shot mode instead. See the next section.
 
-These are all the slash commands today, including `/theme`, `/memory`, `/image`
-and `/cost`. `/agent`, `/duo` and the rest are still planned; see
-[Coming next](#coming-next).
+These are all the slash commands today, including `/theme`, `/memory`, `/image`,
+`/cost`, `/compare`, `/duo`, `/swarm` and `/undo`. `/agent`, `/file` and the
+rest are still planned; see [Coming next](#coming-next).
 
 ### Pipe and one-shot mode
 
@@ -338,6 +342,101 @@ Prices are rough estimates, not live billing.
 - A cap is a guard rail, not a bill. Providers may change prices, cache tokens
   or charge for extras. Check your provider dashboard for real costs.
 
+### Multi-model commands (`/compare`, `/duo`, `/swarm`)
+
+These commands use the same providers, keys, project memory (KEYHUSH.md) and
+spend caps as normal chat, and add each finished exchange to chat history for
+later messages. Name a model as `provider:model` to use another provider, or
+give just a model ID to use the current provider. A model must be set up first
+(a saved model, and a key where the provider needs one); otherwise keyhush
+stops with a clear error before sending. Custom endpoints also need their base
+URL; Ollama needs no key.
+
+**`/compare`** sends the same question to two models at once.
+
+```text
+/compare providerA:modelA, providerB:modelB :: Which answer is clearer?
+/compare groq:openai/gpt-oss-120b | openrouter:meta-llama/llama-3.3-70b-instruct
+/compare Which answer is clearer?
+```
+
+- `/compare` alone shows the remembered pair and a hint.
+- `/compare a | b` remembers a pair. Provider-qualified models work across
+  providers; unqualified model IDs use the current provider.
+- `/compare a, b :: question` runs an explicit pair and remembers it.
+- `/compare question` uses the remembered pair. If no pair is set, it uses the
+  current model plus another ready configured model (or two ready models if
+  the current one is not ready).
+- Both answers stream one after another, clearly labelled (the second reply is
+  held until the first finishes so the sections do not mix on screen). A final
+  summary block shows time, token usage and estimated cost for each model, plus
+  which model was faster. Unknown prices are labelled unknown, and each
+  completed call counts in `/cost`.
+
+**`/duo`** uses one model as the writer and a second as the checker.
+
+```text
+/duo writer | checker
+/duo groq:openai/gpt-oss-120b | openrouter:meta-llama/llama-3.3-70b-instruct :: Review this function
+/duo Review this function
+```
+
+- `/duo writer | checker` remembers the pair, and `/duo` alone shows it.
+- `/duo writer | checker :: task` runs an explicit pair and remembers it.
+- `/duo task` uses the remembered pair, or the current model plus another ready
+  model if no pair is set (or two ready models if the current one is not
+  ready).
+- Stage 1 is the writer's answer or code. Stage 2 is the checker's review, with
+  a verdict and fixes for mistakes or missing facts. Both stages are shown
+  clearly, and each completed call counts in `/cost`.
+
+**`/swarm`** sends a task to three or more models in parallel, then one model
+merges the best parts into a single final answer.
+
+```text
+/swarm groq:openai/gpt-oss-120b, openrouter:meta-llama/llama-3.3-70b-instruct, ollama:gemma4 :: Compare these plans
+/swarm groq:openai/gpt-oss-120b | openrouter:meta-llama/llama-3.3-70b-instruct | ollama:gemma4
+/swarm Compare these plans
+```
+
+- `/swarm m1 | m2 | m3` (or a provider-qualified comma list) remembers the
+  worker models. Add `-> merger` to remember the merger model too.
+- `/swarm m1, m2, m3 :: task` runs an explicit set and remembers the workers;
+  add `-> merger` before `::` to choose and remember the merger. Without
+  `-> merger`, the merger is your current model (or the first worker if the
+  current model is not ready).
+- `/swarm task` uses the remembered set, or a sensible default of three ready
+  configured models. Its merger is the remembered merger if one was set, then
+  your current model, then the first ready worker.
+- Before any request, keyhush shows an estimate of input and output tokens and
+  cost for every model (workers and merger), then asks `Run? [y/N]`. Nothing is
+  sent and saved model choices are not changed unless you answer `y` or `yes`.
+  Unknown prices are labelled unknown, and warnings appear if an estimate would
+  pass a spend cap; answering `y` to `Run? [y/N]` is also your go-ahead to pass
+  that cap. For `/compare` and `/duo`, a cap breach asks before going over in
+  interactive chat and stops when keyhush cannot ask, like normal chat; a
+  stopped cap check does not save an explicit pair.
+- On `y`, the workers run in parallel. Each reply is shown as a short collapsed
+  preview, then the merger writes the final answer using the successful replies.
+  If a worker fails while answering, the others continue, the failed model is
+  named, and the merger still runs with the replies that worked. A missing key
+  or endpoint is caught before the estimate instead. Each completed call counts
+  in `/cost`.
+
+### Undo (`/undo`)
+
+`/undo` removes your last message and the assistant reply from the
+conversation history, so your next message goes out as if that exchange never
+happened.
+
+- It removes the whole last exchange, including after `/compare`, `/duo` or
+  `/swarm`.
+- keyhush prints what it removed. If there is nothing to undo, it says so.
+- `/clear` clears the conversation, undo history and any attached image.
+- Undo changes only the in-memory conversation context. Tokens already used and
+  spend already counted stay in `/cost`, and the provider's own logs or billing
+  are not changed.
+
 ## Providers
 
 Default model IDs, endpoints and access labels follow official provider
@@ -414,6 +513,8 @@ what is sent:
 | Send a chat message or one-shot prompt | The selected cloud provider's API endpoint | Your provider key in an auth header, the model ID, the conversation so far, any attached image, and the contents of `KEYHUSH.md` if one is loaded |
 | Send a local chat message | `http://localhost:11434` (Ollama) | The model ID, the conversation, any attached image, and `KEYHUSH.md` if one is loaded. No key and no auth header |
 | Send a custom-endpoint chat message | The HTTPS base URL you configured | The model ID, conversation, any attached image, `KEYHUSH.md` if one is loaded, and the key if you saved one |
+| Use `/compare`, `/duo` or `/swarm` | Each selected model's endpoint (cloud provider, local Ollama or your custom base URL) | For `/compare` and `/swarm` workers and the `/duo` writer: the task, chat history so far, and `KEYHUSH.md` if loaded. For the `/duo` checker: the task, the writer's draft, and `KEYHUSH.md` if loaded. For the `/swarm` merger: the task, the successful worker replies, and `KEYHUSH.md` if loaded. Each provider gets only its own key |
+| Use `/undo` | Nothing is sent | Removes your last message and assistant reply from in-memory conversation history. `/clear` resets undo history |
 | Attach an image with `/image <path>` | Nothing is sent when you attach | keyhush reads the file from your PC and keeps it in memory for the next message. It goes only to the selected provider with that message |
 | `/models` or setup model picker | The selected provider | A model-list request (with your key, except OpenRouter's public catalog and Ollama) |
 | Setup with Ollama | `http://localhost:11434/api/version` | A local version check |
@@ -428,6 +529,9 @@ what is sent:
   free tier may use content to improve Google products (checked 2026-12-16);
   paid tiers and other providers differ, so check their docs. Ollama stays on
   your machine. A custom endpoint is run by whoever you point it at.
+- **Multi-model commands send to more than one provider.** `/compare`, `/duo`
+  and `/swarm` send your task and the context needed to each model you choose.
+  Only send what you are happy to share with every selected provider.
 - **Do not paste secrets into chat.** Prompts are sent to the provider and are
   not redacted. keyhush protects API keys from accidental display; it does not
   scan your messages for sensitive content.
@@ -475,9 +579,10 @@ What "unavailable" means:
 | Fallback keys | `credentials.json` in the config folder, mode `0600` (on Windows, an ACL that grants only the current user) |
 
 - `config.json` holds only `version`, `provider`, the last model for each
-  provider, an optional `customBaseUrl`, an optional `theme`, and optional
-  `costCaps` (spend caps per provider). It never holds keys, tokens, transcripts
-  or images.
+  provider, an optional `customBaseUrl`, an optional `theme`, optional
+  `costCaps` (spend caps per provider), and optional `multi` model preferences
+  for `/compare`, `/duo` and `/swarm` (canonical `provider:model` strings). It
+  never holds keys, tokens, transcripts or images.
 - The fallback file is plaintext. It exists only for systems without a working
   keychain (common on headless Linux, containers, SSH sessions and some remote
   desktops). Prefer an env var on shared machines, or unlock or install a Secret
@@ -525,7 +630,7 @@ What "unavailable" means:
 Please report security problems privately. Read [SECURITY.md](SECURITY.md) for
 the reporting steps, design notes, known limits and scope.
 
-## What is tested in 0.3.0
+## What is tested in 0.4.0
 
 - Automated tests cover key masking and redaction, config validation, the repo
   and symlink guard, key lookup order, keychain-unavailable fallback,
@@ -542,6 +647,15 @@ the reporting steps, design notes, known limits and scope.
   exit codes, missing setup), `KEYHUSH.md` discovery, `/memory` and
   `/memory init`, `/image` checks and image parts for each vision provider,
   `/cost` estimates and caps, the ask-before-going-over flow, and CLI routing.
+- v0.4.0 tests with fake keys and mocked providers cover `/compare` (explicit and
+  remembered pairs, the same question sent to both models, summary with timing,
+  tokens, cost and the faster model, clear setup errors), `/duo` (writer then
+  checker, remembered pair, clear stages), `/swarm` (cost estimate and
+  `Run? [y/N]` before any request, parallel workers, collapsed previews, merged
+  answer, one failing model continuing with the others, remembered and default
+  sets), `/undo` (normal and multi-model exchanges removed from later context,
+  `/clear` resets undo), and multi-model config validation. No real keys or
+  network calls are used.
 - v0.2.0 tests cover `keyhush serve` with fake keys and a mocked provider:
   option parsing and the `--lan` warning, pairing code expiry, one-time use and
   lockout, session token expiry, unpair revocation and shutdown, unpaired chat
@@ -560,30 +674,30 @@ the reporting steps, design notes, known limits and scope.
   `keyhush 0.2.0` and served the phone page. CI runs the checks on Node 20, 22
   and 24.
 - Terminal smoke tests run the built CLI against a local mock provider: a piped
-  one-shot prompt with clean stdout, and `/image` attachment with a mock vision
-  reply. Pricing figures in `src/cost/pricing.ts` are rough editable estimates
-  and are not checked against live provider bills.
+  one-shot prompt with clean stdout, `/image` attachment with a mock vision
+  reply, and v0.4.0 `/compare`, `/duo`, `/swarm` (cost estimate, `Run? [y/N]` and
+  merged reply) and `/undo` against the mock server. Pricing figures in
+  `src/cost/pricing.ts` are rough editable estimates and are not checked against
+  live provider bills.
 - **Not exercised live in this repository:** real API calls to OpenAI,
-  Anthropic, Gemini, Groq or OpenRouter; vision requests to real providers; a
-  real OS keychain on macOS, Windows or a Linux desktop; Windows ACLs; a live
-  Ollama server; a physical phone on a real Wi-Fi, LAN or Tailscale network; and
-  OS firewalls. Those paths follow official docs or setup notes and are covered
-  by tests with fakes where possible. Please report anything that does not match
-  the real service.
+  Anthropic, Gemini, Groq or OpenRouter; vision or multi-model requests to real
+  providers; a real OS keychain on macOS, Windows or a Linux desktop; Windows
+  ACLs; a live Ollama server; a physical phone on a real Wi-Fi, LAN or Tailscale
+  network; and OS firewalls. Those paths follow official docs or setup notes and
+  are covered by tests with fakes where possible. Please report anything that
+  does not match the real service.
 
 ## Coming next
 
-Planned, not in 0.3.0 yet. No dates are promised.
+Planned, not in 0.4.0 yet. No dates are promised.
 
 - **Files and context.** `/file`, `/context`.
 - **Workflow and safety.** `/agent` (asks before each shell command or file
-  edit), `/undo`, `/doctor`.
-- **Multi-model.** `/compare`, `/duo` (one provider writes, another checks),
-  `/swarm` (three or more providers, cost shown first).
+  edit), `/doctor`.
 - **Sessions and export.** `/resume`, `/export`.
 - **More providers.** DeepSeek, Mistral, xAI, Together, Cerebras, LM Studio,
   llama.cpp, and custom-endpoint presets. A custom OpenAI-compatible URL already
-  works in 0.3.0.
+  works in 0.4.0.
 
 ## Development
 
@@ -619,6 +733,7 @@ src/commands/            chat session, pipe/one-shot mode, guided setup wizard, 
 src/config/              config, paths and repo guard, key store and keychain backend
 src/memory.ts            KEYHUSH.md project memory discovery, starter file and context
 src/image.ts             local image checks and loading for /image
+src/multimodel.ts        model targets, prompts and helpers for /compare, /duo and /swarm
 src/cost/                editable price table, token and cost estimates, spend cap
 src/providers/           provider catalog, HTTP/SSE/NDJSON handling, provider adapters
 src/security/            masking, Secret wrapper, redaction
