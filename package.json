@@ -1,0 +1,68 @@
+{
+  "name": "keyhush",
+  "version": "0.1.0",
+  "description": "Private, bring-your-own-key AI chat for your terminal. Keys stay in your OS keychain.",
+  "type": "module",
+  "bin": {
+    "keyhush": "dist/cli.js"
+  },
+  "main": "dist/cli.js",
+  "exports": {
+    ".": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md",
+    "CONTRIBUTING.md",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node scripts/run-tests.mjs",
+    "scan:secrets": "node scripts/scan-secrets.mjs",
+    "hooks:install": "node scripts/install-hooks.mjs",
+    "check": "npm run typecheck && npm test && npm run scan:secrets && npm run build",
+    "prepare": "npm run build",
+    "prepublishOnly": "npm run check"
+  },
+  "engines": {
+    "node": ">=20.3"
+  },
+  "keywords": [
+    "ai",
+    "cli",
+    "terminal",
+    "chat",
+    "llm",
+    "openai",
+    "anthropic",
+    "gemini",
+    "groq",
+    "openrouter",
+    "ollama",
+    "privacy",
+    "security",
+    "keychain"
+  ],
+  "author": "Ventqe",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ventqe/keyhush.git"
+  },
+  "homepage": "https://github.com/Ventqe/keyhush#readme",
+  "bugs": {
+    "url": "https://github.com/Ventqe/keyhush/issues"
+  },
+  "dependencies": {
+    "@napi-rs/keyring": "^2.1.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.3"
+  }
+}

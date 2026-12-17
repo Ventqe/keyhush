@@ -1,0 +1,31 @@
+# Secrets - never commit these
+.env
+.env.*
+!.env.example
+.npmrc
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.secret
+secrets.json
+credentials.json
+.credentials/
+.keyhush/
+keyhush.config.*
+
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+*.tgz
+*.log
+npm-debug.log*
+
+# Editors and operating systems
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
