@@ -2984,3 +2984,246 @@ body.tight-page {
     max-height: 392px;
   }
 }
+
+/* Fresh-eyes pass: roadmap release groups, readable small copy and focus fixes. */
+
+.tight-page .road-grid.road-releases {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+.tight-page .road-grid.road-releases .road-card {
+  padding: 0.62rem 0.66rem;
+  border-radius: 14px;
+  overflow: visible;
+}
+
+.tight-page .road-release-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  margin-bottom: 0.26rem;
+}
+
+.tight-page .road-release-head .pill {
+  padding: 0.06rem 0.28rem;
+  border-width: 1.5px;
+  font-size: 0.58rem;
+  box-shadow: none;
+}
+
+.tight-page .road-release .road-version {
+  display: inline-block;
+  padding: 0.07rem 0.32rem;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--aqua);
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.tight-page .road-release h3 {
+  margin: 0 0 0.28rem;
+  font-size: 0.92rem;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.tight-page .road-release-list {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tight-page .road-release-list li {
+  position: relative;
+  padding-left: 0.7rem;
+  font-size: 0.77rem;
+  line-height: 1.36;
+}
+
+.tight-page .road-release-list li::before {
+  content: "";
+  position: absolute;
+  top: 0.5em;
+  left: 0.12rem;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.tight-page .road-release-list li strong {
+  font-weight: 900;
+}
+
+.tight-page .road-release-list code {
+  padding: 0.02em 0.2em;
+  border-width: 1.5px;
+  border-radius: 5px;
+  font-size: 0.88em;
+}
+
+.tight-page .check-list code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Readable sentence copy: keep helper text around 12.5 px or more. */
+.tight-page .cmd-row dd,
+.tight-page .check-list li {
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.tight-page .demo-note,
+.tight-page .step-note,
+.tight-page .command-hint,
+.tight-page .phone-keyline,
+.tight-page .fine-print,
+.tight-page .command-prefix-note,
+.tight-page .planned-note,
+.tight-page .tip-bar p,
+.tight-page .footer-bottom {
+  font-size: 0.78rem;
+  line-height: 1.42;
+}
+
+.tight-page .hero-meta {
+  font-size: 0.74rem;
+  line-height: 1.4;
+}
+
+/* FAQ summary sits inside an overflow-hidden card, so use an inset ring. */
+.tight-page .faq-item summary:focus-visible {
+  outline: 4px solid var(--ink);
+  outline-offset: -6px;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 2px var(--gold);
+}
+
+.tight-page .chip:focus-visible {
+  outline-offset: 2px;
+}
+
+/* Mobile menu: keep every link reachable on short screens and at 200% zoom. */
+@media (max-width: 999px) {
+  html.js .site-nav,
+  .no-js .site-nav {
+    max-height: calc(100vh - var(--header-h) - 10px);
+    max-height: calc(100dvh - var(--header-h) - 10px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
+@media (min-width: 700px) {
+  .tight-page .road-grid.road-releases {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* Fresh-eyes pass 2: keep the page tight after the v0.3 additions. */
+
+.tight-page .section,
+.tight-page .band {
+  padding-block: clamp(1.4rem, 2.2vw, 1.95rem);
+}
+
+.tight-page .cmd-list {
+  gap: 0.14rem;
+}
+
+.tight-page .cmd-row {
+  padding-bottom: 0.14rem;
+}
+
+.tight-page .road-grid.road-releases {
+  gap: 0.42rem;
+}
+
+.tight-page .road-grid.road-releases .road-card {
+  padding: 0.52rem 0.6rem;
+}
+
+.tight-page .road-release-head {
+  margin-bottom: 0.2rem;
+}
+
+.tight-page .road-release h3 {
+  margin-bottom: 0.22rem;
+  font-size: 0.9rem;
+}
+
+.tight-page .road-release-list {
+  gap: 0.13rem;
+}
+
+.tight-page .road-release-list li {
+  font-size: 0.76rem;
+  line-height: 1.34;
+}
+
+@media (max-width: 699px) {
+  .tight-page .section,
+  .tight-page .band {
+    padding-block: 1.3rem;
+  }
+}
+
+@media (min-width: 360px) and (max-width: 599px) {
+  .tight-page .commands-col .cmd-row {
+    grid-template-columns: minmax(0, 8.6rem) minmax(0, 1fr);
+    gap: 0.45rem;
+    align-items: start;
+  }
+
+  .tight-page .commands-col .cmd-row dt {
+    white-space: normal;
+  }
+
+  .tight-page .commands-col .cmd-row dt code {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Fresh-eyes pass 3: small mobile spacing trims. */
+
+.tight-page .cmd-list {
+  gap: 0.1rem;
+}
+
+.tight-page .cmd-row {
+  padding-bottom: 0.1rem;
+}
+
+@media (max-width: 699px) {
+  .tight-page .section-head {
+    margin-bottom: 0.78rem;
+  }
+
+  .tight-page .footer-grid {
+    gap: 0.55rem;
+  }
+}
+
+/* Long example commands in descriptions must wrap at 320 px. */
+.tight-page .cmd-row dd,
+.tight-page .cmd-row dd code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Roadmap with 2 or 3 upcoming releases: fill the row evenly. */
+@media (min-width: 700px) {
+  .tight-page .road-grid.road-releases {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  }
+}

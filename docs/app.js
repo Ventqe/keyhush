@@ -312,9 +312,13 @@
         if (label) label.textContent = ok ? 'Copied' : 'Try again';
         window.clearTimeout(copyStatusTimer);
         if (copyStatus) {
-          copyStatus.textContent = ok
+          var message = ok
             ? 'Copied to clipboard: ' + text
             : 'Could not copy. Select the command and copy it by hand.';
+          copyStatus.textContent = '';
+          window.setTimeout(function () {
+            copyStatus.textContent = message;
+          }, 30);
         }
         if (ok) burst(button);
         copyStatusTimer = window.setTimeout(function () {
