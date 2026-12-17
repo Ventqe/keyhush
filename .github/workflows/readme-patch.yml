@@ -1,0 +1,32 @@
+name: Patch README for npm publish
+
+on:
+  push:
+    branches: [npm-publish]
+    paths:
+      - .github/readme-patch.mjs
+      - .github/workflows/readme-patch.yml
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: npm-publish
+      - name: Apply README edits
+        run: node .github/readme-patch.mjs
+      - name: Commit and push README
+        run: |
+          if git diff --quiet -- README.md; then
+            echo "README already up to date"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          git commit -m "docs(readme): add npm install commands"
+          git push origin HEAD:npm-publish
