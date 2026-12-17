@@ -223,7 +223,7 @@ class ChatSession {
     if (meta.requiresKey && !keyInfo) {
       this.errorLine(
         `No API key found for ${meta.label}.`,
-        `Run `keyhush init` to save one, or set ${meta.apiKeyEnvVars.join(' or ')}.`,
+        `Run \`keyhush init\` to save one, or set ${meta.apiKeyEnvVars.join(' or ')}.`,
       );
       return;
     }

@@ -21,7 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `/image <path>` in chat: attaches one local PNG, JPEG, GIF or WebP image (up to 5 MB, checked from file contents) to the next message. Provider-specific image parts for OpenAI, Anthropic, Google Gemini, OpenRouter, Ollama and custom OpenAI-compatible endpoints; Groq gives a friendly error. `/clear` removes an attached image.
 - `/cost` and spend cap: `/cost` shows estimated session tokens and estimated cost from a small editable pricing table (`src/cost/pricing.ts`). `/cost cap 0.50` sets a per-provider cap in the provider's currency (plain numbers; USD/GBP shown), saved in `config.json`; `/cost cap off` clears it. Before each request keyhush estimates the cost and, if the cap would be passed, stops with a clear message and asks in interactive chat before going over. Pipe mode cannot ask and refuses. Unknown prices are labelled unknown, and nothing secret is stored.
 - `keyhush --help` documents pipe mode, project memory and the new chat commands.
-- Tests for spinner word selection and stop, theme selection and config validation, input box fallback and multi-line keys, and markdown rendering and streaming, banner output, and plain non-TTY chat output (fake providers only).
+- Tests for spinner word selection and stop, theme selection and config validation, input box fallback and multi-line keys, markdown rendering and streaming, banner output, and plain non-TTY chat output (fake providers only).
 - Tests for pipe mode, memory discovery and starter file, image checks and provider image payloads, pricing lookup and spend caps, chat `/memory`, `/image` and `/cost` flows (including ask-before-over), and CLI routing, all with fake keys and mocked providers.
 
 ### Changed
@@ -50,7 +50,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Security
 
-- The phone API never returns API keys, in any form, including masked keys. `/status` and `/provider` on the phone show only whether a key is saved on the PC. Provider URLs are redacted and any masked key is replaced with `[hidden]` before it reaches the browser.
+- The phone API never returns API keys, in any form, including masked keys. `/status` and `/provider` on the phone show only whether a key is saved on the PC. Provider errors are redacted and any masked key is replaced with `[hidden]` before it reaches the browser.
 - Server logs never include keys, tokens, pairing codes or chat text. Unexpected server errors log only a short generic line.
 - Security headers on responses: strict Content-Security-Policy (`default-src 'self'`, no inline scripts or styles, `frame-ancestors 'none'`, `form-action 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a restrictive Permissions-Policy. No CORS headers are sent; cross-origin POSTs are refused; API POSTs require `application/json`; request bodies and chat messages have size limits.
 - Plain HTTP warning for `--lan`, plus clear notes in the terminal, README and SECURITY.md: traffic is not encrypted on Wi-Fi; use a trusted Wi-Fi or Tailscale outside home; never expose the port to the internet.
@@ -88,7 +88,7 @@ First public release.
 - `keyhush --version` and `keyhush --help`.
 - Per-provider saved models, so switching providers keeps each model choice.
 - Piped input mode with clear errors and no interactive prompts.
-- `Ctrl+C` stops a streaming reply and discards the partial turn; `Ctrl+C` discards a partial reply; `Ctrl+C` at idle or `Ctrl+D` exits.
+- `Ctrl+C` stops a streaming reply and discards the partial turn; `Ctrl+C` at idle or `Ctrl+D` exits.
 - Provider model listing with `/models`; OpenRouter shows free models only by default and all models with `/models all`.
 
 ### Security
@@ -97,7 +97,8 @@ First public release.
 - Keys resolve in this order: provider-specific env var, OS keychain, fallback file. Namespaced variables (`KEYHUSH_<PROVIDER>_API_KEY`) win over standard ones. Custom endpoints use only `KEYHUSH_CUSTOM_API_KEY`.
 - Config and credential files must be regular files. Symlinks are refused. Config writes are atomic and owner-only. Fallback file permissions are reset to `0600` before reading.
 - Repo guard: keyhush refuses to keep config inside the current Git repository, the package folder, or the Git repository containing the package folder, including paths reached through symlinks.
-- Secret wrapper masks keys in strings, templates, JSON and `inspect`. Provider names are never displayed in setup banners.
+- `Secret` wrapper masks keys in strings, templates, JSON and `inspect`. Setup, banners, `/status`, `/provider`, errors and crash handlers show masked keys only (for example, `sk-...4f2a`).
+- `redactText` removes loaded secrets (raw, URL-encoded and base64 forms) and common token shapes from error text. Provider error details are cleaned and shortened; request headers and raw network errors are not displayed.
 - All provider requests use `redirect: 'manual'` and reject redirects, so keys stay on the selected host. No proxy agent is configured. Gemini sends its key in `x-goog-api-key`, not in a URL. Ollama never receives an `Authorization` header. OpenRouter's model catalog is fetched without the key.
 - Custom base URLs must be HTTPS, or HTTP only for `localhost`, `127.0.0.1` or `[::1]`; embedded credentials, queries and fragments are rejected.
 - Conversations are kept in memory only. No telemetry, analytics, crash reporting, update checks, proxies or keyhush servers.

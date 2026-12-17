@@ -39,7 +39,7 @@ test('saveConfig writes valid JSON with owner-only permissions and never stores 
 
   if (process.platform !== 'win32') {
     assert.equal((await stat(paths.configFile)).mode & 0o777, 0o600);
-    assert.equal((await stat(paths.configDir)).mode & 0o700, 0o700);
+    assert.equal((await stat(paths.configDir)).mode & 0o777, 0o700);
   }
 });
 
@@ -74,7 +74,7 @@ test('loadConfig refuses a symlinked config file', async (t) => {
 test('validateConfig rejects malformed configs', () => {
   assert.throws(() => validateConfig(null), ConfigError);
   assert.throws(() => validateConfig({ version: 2, provider: 'openai', models: {} }), /Unsupported config version/);
-  assert.throws(() => validateConfig({ version: 2, provider: 'openai', models: {} }), /unknown provider/i);
+  assert.throws(() => validateConfig({ version: 1, provider: 'nope', models: {} }), /unknown provider/i);
   assert.throws(() => validateConfig({ version: 1, provider: 'openai', models: [] }), /models list/);
   assert.throws(() => validateConfig({ version: 1, provider: 'openai', models: { openai: '' } }), /invalid model/i);
   assert.throws(() => validateConfig({ version: 1, provider: 'openai', models: { mystery: 'x' } }), /unknown provider/i);
