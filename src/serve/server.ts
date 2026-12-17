@@ -50,6 +50,16 @@ const PHONE_HELP_TEXT = [
   'Your API key stays on the PC and is never sent to this page.',
 ].join('\n');
 
+export type PairingRefreshReason = 'expired' | 'unpaired' | 'locked';
+
+export interface PairingRefreshEvent {
+  code: string;
+  codeTtlMs: number;
+  reason: PairingRefreshReason;
+  providerLabel: string;
+  model: string | null;
+}
+
 export interface ServeServerOptions {
   config: Config;
   keys: Pick<KeyStore, 'get'>;
@@ -67,8 +77,14 @@ export interface ServeServerOptions {
   pairingRateLimitMax?: number;
   /** Pairing rate-limit window in milliseconds. */
   pairingRateLimitWindowMs?: number;
+  /** Per-client wrong-code cooldown in milliseconds. */
+  pairingLockoutMs?: number;
+  /** Brief same-client retry window for a lost pairing response, in milliseconds. */
+  pairingRetryMs?: number;
   /** Fixed pairing code for tests. */
   code?: string;
+  /** Called when pairing code rotates so the PC can print a fresh banner/code. */
+  onPairingRefresh?: (event: PairingRefreshEvent) => void;
   /** Receives short status lines. Never receives keys, tokens or chat text. */
   log?: (line: string) => void;
 }
@@ -106,6 +122,7 @@ const ASSET_SPECS: readonly AssetSpec[] = [
   },
   { file: 'app.css', paths: ['/app.css'], contentType: 'text/css; charset=utf-8', cacheControl: 'no-cache' },
   { file: 'app.js', paths: ['/app.js'], contentType: 'text/javascript; charset=utf-8', cacheControl: 'no-cache' },
+  { file: 'keys.js', paths: ['/keys.js'], contentType: 'text/javascript; charset=utf-8', cacheControl: 'no-cache' },
   {
     file: 'markdown.js',
     paths: ['/markdown.js'],
@@ -361,12 +378,59 @@ export async function startServeServer(options: ServeServerOptions): Promise<Ser
     options.log?.(redactText(line));
   };
 
-  const manager = new PairingManager({
+  let config: Config = options.config;
+  let codeExpiryTimer: ReturnType<typeof setTimeout> | null = null;
+  let manager: PairingManager;
+
+  function clearCodeExpiryTimer(): void {
+    if (codeExpiryTimer) {
+      clearTimeout(codeExpiryTimer);
+      codeExpiryTimer = null;
+    }
+  }
+
+  function emitPairingRefresh(reason: PairingRefreshReason): void {
+    const state = statePayload(config);
+    options.onPairingRefresh?.({
+      code: manager.code,
+      codeTtlMs: manager.codeTtlMs,
+      reason,
+      providerLabel: state.providerLabel,
+      model: state.model,
+    });
+  }
+
+  function scheduleCodeExpiry(targetMs = manager.codeExpiresAt): void {
+    clearCodeExpiryTimer();
+    const delay = Math.max(1, targetMs - now());
+    codeExpiryTimer = setTimeout(() => {
+      codeExpiryTimer = null;
+      if (manager.pairingState() === 'used') {
+        // Keep a lost-response retry alive, then print a fresh code once the
+        // retry window closes.
+        const retryEnd = manager.retryEndsAt;
+        if (retryEnd !== null && retryEnd > now()) {
+          scheduleCodeExpiry(retryEnd);
+          return;
+        }
+      }
+      manager.rotateCode('expired');
+    }, delay);
+    codeExpiryTimer.unref();
+  }
+
+  manager = new PairingManager({
     now,
     ...(options.codeTtlMs !== undefined ? { codeTtlMs: options.codeTtlMs } : {}),
     ...(options.sessionTtlMs !== undefined ? { sessionTtlMs: options.sessionTtlMs } : {}),
     ...(options.maxAttempts !== undefined ? { maxAttempts: options.maxAttempts } : {}),
+    ...(options.pairingLockoutMs !== undefined ? { lockoutMs: options.pairingLockoutMs } : {}),
+    ...(options.pairingRetryMs !== undefined ? { retryWindowMs: options.pairingRetryMs } : {}),
     ...(options.code !== undefined ? { code: options.code } : {}),
+    onCodeRotated: (_code, reason) => {
+      emitPairingRefresh(reason);
+      scheduleCodeExpiry();
+    },
   });
   const pairingLimiter = new SlidingWindowRateLimiter({
     max: options.pairingRateLimitMax ?? DEFAULT_PAIRING_RATE_LIMIT_MAX,
@@ -374,7 +438,6 @@ export async function startServeServer(options: ServeServerOptions): Promise<Ser
     now,
   });
 
-  let config: Config = options.config;
   let saveQueue: Promise<void> = Promise.resolve();
 
   function persistConfig(next: Config): Promise<void> {
@@ -597,7 +660,7 @@ export async function startServeServer(options: ServeServerOptions): Promise<Ser
     return { ok: true, text: hideKeyText(text, secret) };
   }
 
-  async function commandProvider(arg: string): Promise<CommandOutcome> {
+  async function commandProvider(arg: string, session: SessionRecord): Promise<CommandOutcome> {
     if (!arg) {
       const lines = ['Providers'];
       for (const id of PROVIDER_IDS) {
@@ -668,6 +731,9 @@ export async function startServeServer(options: ServeServerOptions): Promise<Ser
       return { ok: false, error: allowed.reason ?? `Cannot select ${PROVIDERS[target].label}.` };
     }
 
+    if (session.revoked) {
+      return { ok: false, error: 'This phone is no longer paired. Pair again with the new code on the PC.' };
+    }
     const next = withProvider(config, target, ollamaModel);
     try {
       await persistConfig(next);
@@ -691,7 +757,7 @@ export async function startServeServer(options: ServeServerOptions): Promise<Ser
     return { ok: true, text: hideKeyText(text) };
   }
 
-  async function commandModel(arg: string): Promise<CommandOutcome> {
+  async function commandModel(arg: string, session: SessionRecord): Promise<CommandOutcome> {
     const meta = PROVIDERS[config.provider];
     const current = getActiveModel(config);
     if (!arg) {
@@ -701,6 +767,9 @@ export async function startServeServer(options: ServeServerOptions): Promise<Ser
       };
     }
 
+    if (session.revoked) {
+      return { ok: false, error: 'This phone is no longer paired. Pair again with the new code on the PC.' };
+    }
     let next: Config;
     try {
       next = withModel(config, arg);
@@ -825,9 +894,9 @@ export async function startServeServer(options: ServeServerOptions): Promise<Ser
       case 'status':
         return commandStatus(session);
       case 'provider':
-        return commandProvider(arg);
+        return commandProvider(arg, session);
       case 'model':
-        return commandModel(arg);
+        return commandModel(arg, session);
       case 'models':
         return commandModels(arg);
       default:
@@ -847,7 +916,8 @@ export async function startServeServer(options: ServeServerOptions): Promise<Ser
   }
 
   async function handlePair(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const limit = pairingLimiter.check(clientAddressKey(req));
+    const clientKey = clientAddressKey(req);
+    const limit = pairingLimiter.check(clientKey);
     if (!limit.allowed) {
       const retryAfterSeconds = limit.retryAfterSeconds ?? 1;
       req.resume();
@@ -866,12 +936,30 @@ export async function startServeServer(options: ServeServerOptions): Promise<Ser
       return;
     }
     const body = await readJsonBody(req);
-    const result = manager.pair(body.code);
+    const result = manager.pair(body.code, clientKey);
     if (!result.ok) {
-      if (result.reason === 'locked') {
-        log('Pairing locked after too many wrong codes. Restart keyhush serve for a new code.');
+      if (result.reason === 'expired') {
+        // Re-arm immediately so the next attempt uses the fresh code printed on the PC.
+        manager.rotateCode('expired');
       }
-      sendJson(res, result.reason === 'locked' ? 429 : 401, {
+      if (result.reason === 'locked') {
+        log('Pairing locked for a client after too many wrong codes.');
+        const retryAfterSeconds = result.retryAfterSeconds ?? 1;
+        sendJson(
+          res,
+          429,
+          {
+            ok: false,
+            error: result.message,
+            reason: result.reason,
+            retryAfterSeconds,
+            ...(result.attemptsLeft !== undefined ? { attemptsLeft: result.attemptsLeft } : {}),
+          },
+          { 'Retry-After': String(retryAfterSeconds) },
+        );
+        return;
+      }
+      sendJson(res, 401, {
         ok: false,
         error: result.message,
         reason: result.reason,
@@ -889,31 +977,47 @@ export async function startServeServer(options: ServeServerOptions): Promise<Ser
     );
   }
 
+  const SESSION_BUSY_ERROR = 'A reply is still streaming. Wait for it to finish.';
+
+  function sendSessionBusy(req: IncomingMessage, res: ServerResponse): void {
+    req.resume();
+    sendJson(res, 409, { ok: false, error: SESSION_BUSY_ERROR });
+  }
+
   async function handleCommand(req: IncomingMessage, res: ServerResponse, session: SessionRecord): Promise<void> {
-    const body = await readJsonBody(req);
-    const command = typeof body.command === 'string' ? body.command.trim() : '';
-    if (!command) throw new HttpError(400, 'Type a command first.');
-    if (command.length > MAX_COMMAND_CHARS) throw new HttpError(400, 'That command is too long.');
-    if (!command.startsWith('/')) throw new HttpError(400, 'Commands start with /.');
-    if (session.activeAbort) {
-      sendJson(res, 409, { ok: false, error: 'A reply is still streaming. Wait for it to finish.' });
+    if (session.busy) {
+      sendSessionBusy(req, res);
       return;
     }
-    const outcome = await runCommand(session, command);
-    if (outcome.ok) {
-      sendJson(res, 200, {
-        ok: true,
-        text: outcome.text,
-        ...(outcome.cleared ? { cleared: true } : {}),
-        ...statePayload(config),
-      });
-    } else {
-      sendJson(res, 200, {
-        ok: false,
-        error: outcome.error,
-        ...(outcome.hint ? { hint: outcome.hint } : {}),
-        ...statePayload(config),
-      });
+    session.busy = 'command';
+    try {
+      const body = await readJsonBody(req);
+      const command = typeof body.command === 'string' ? body.command.trim() : '';
+      if (!command) throw new HttpError(400, 'Type a command first.');
+      if (command.length > MAX_COMMAND_CHARS) throw new HttpError(400, 'That command is too long.');
+      if (!command.startsWith('/')) throw new HttpError(400, 'Commands start with /.');
+      const outcome = await runCommand(session, command);
+      if (session.revoked) {
+        sendUnauthorized(req, res);
+        return;
+      }
+      if (outcome.ok) {
+        sendJson(res, 200, {
+          ok: true,
+          text: outcome.text,
+          ...(outcome.cleared ? { cleared: true } : {}),
+          ...statePayload(config),
+        });
+      } else {
+        sendJson(res, 200, {
+          ok: false,
+          error: outcome.error,
+          ...(outcome.hint ? { hint: outcome.hint } : {}),
+          ...statePayload(config),
+        });
+      }
+    } finally {
+      if (session.busy === 'command') session.busy = null;
     }
   }
 
@@ -931,111 +1035,126 @@ export async function startServeServer(options: ServeServerOptions): Promise<Ser
     session.activeAbort?.abort();
     manager.revoke(token);
     log('Phone unpaired.');
+    manager.rotateCode('unpaired');
     sendJson(res, 200, { ok: true }, { 'Set-Cookie': clearSessionCookie() });
   }
 
   async function handleChat(req: IncomingMessage, res: ServerResponse, session: SessionRecord): Promise<void> {
-    const body = await readJsonBody(req);
-    const message = typeof body.message === 'string' ? body.message.trim() : '';
-    if (!message) throw new HttpError(400, 'Type a message first.');
-    if (message.length > MAX_MESSAGE_CHARS) {
-      throw new HttpError(400, `That message is too long. Keep it under ${MAX_MESSAGE_CHARS} characters.`);
-    }
-    if (message.startsWith('/')) throw new HttpError(400, 'Use the command route for slash commands.');
-    if (session.activeAbort) {
-      sendJson(res, 409, { error: 'A reply is still streaming. Wait for it to finish.' });
+    if (session.busy) {
+      sendSessionBusy(req, res);
       return;
     }
-
-    const providerId = config.provider;
-    const meta = PROVIDERS[providerId];
-    const model = getActiveModel(config);
-    if (!model) {
-      sendJson(res, 400, { error: 'No model is selected for this provider.', hint: 'Run `keyhush init` on the PC to pick one.' });
-      return;
-    }
-    if (providerId === 'custom' && !config.customBaseUrl) {
-      sendJson(res, 400, { error: 'No custom endpoint is configured.', hint: 'Run `keyhush init` on the PC and choose Custom endpoint.' });
-      return;
-    }
-
-    let keyInfo: ResolvedKey | null;
-    try {
-      keyInfo = await options.keys.get(providerId);
-    } catch (error) {
-      sendJson(res, 400, safeError(error));
-      return;
-    }
-    if (meta.requiresKey && !keyInfo) {
-      sendJson(res, 400, {
-        error: `No API key found for ${meta.label}.`,
-        hint: `Run \`keyhush init\` on the PC to save one, or set ${meta.apiKeyEnvVars.join(' or ')}.`,
-      });
-      return;
-    }
-
+    session.busy = 'chat';
     const abort = new AbortController();
     session.activeAbort = abort;
-    res.writeHead(200, {
-      ...baseHeaders(),
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      Connection: 'keep-alive',
-      'X-Accel-Buffering': 'no',
-    });
-    res.flushHeaders();
-
-    const sendEvent = (event: Record<string, unknown>): void => {
-      if (!res.writableEnded) res.write(`data: ${JSON.stringify(event)}\n\n`);
-    };
-    const onClose = (): void => {
-      if (!res.writableEnded) abort.abort();
-    };
-    res.on('close', onClose);
-
-    const pending: SessionMessage[] = [...session.history, { role: 'user', content: message }];
-    const requestMessages = pending.map((entry) => ({ role: entry.role, content: entry.content }));
-    const baseUrl = providerId === 'custom' ? config.customBaseUrl : undefined;
-    let reply = '';
-
     try {
-      await options.providers[providerId].chat(
-        { model, apiKey: keyInfo?.secret, baseUrl, messages: requestMessages, signal: abort.signal },
-        (delta) => {
-          if (!delta) return;
-          reply += delta;
-          sendEvent({ type: 'delta', text: delta });
-        },
-      );
-      if (!reply) {
-        throw new ProviderError('The provider returned an empty reply.', {
-          kind: 'empty',
-          hint: 'Try again, or pick another model with /models.',
-        });
+      const body = await readJsonBody(req);
+      const message = typeof body.message === 'string' ? body.message.trim() : '';
+      if (!message) throw new HttpError(400, 'Type a message first.');
+      if (message.length > MAX_MESSAGE_CHARS) {
+        throw new HttpError(400, `That message is too long. Keep it under ${MAX_MESSAGE_CHARS} characters.`);
       }
-      if (!abort.signal.aborted) {
-        session.history.push(
-          { role: 'user', content: message },
-          { role: 'assistant', content: reply, providerId, model },
+      if (message.startsWith('/')) throw new HttpError(400, 'Use the command route for slash commands.');
+      if (abort.signal.aborted || session.revoked) {
+        sendUnauthorized(req, res);
+        return;
+      }
+
+      const providerId = config.provider;
+      const meta = PROVIDERS[providerId];
+      const model = getActiveModel(config);
+      if (!model) {
+        sendJson(res, 400, { error: 'No model is selected for this provider.', hint: 'Run `keyhush init` on the PC to pick one.' });
+        return;
+      }
+      if (providerId === 'custom' && !config.customBaseUrl) {
+        sendJson(res, 400, { error: 'No custom endpoint is configured.', hint: 'Run `keyhush init` on the PC and choose Custom endpoint.' });
+        return;
+      }
+
+      let keyInfo: ResolvedKey | null;
+      try {
+        keyInfo = await options.keys.get(providerId);
+      } catch (error) {
+        sendJson(res, 400, safeError(error));
+        return;
+      }
+      if (meta.requiresKey && !keyInfo) {
+        sendJson(res, 400, {
+          error: `No API key found for ${meta.label}.`,
+          hint: `Run \`keyhush init\` on the PC to save one, or set ${meta.apiKeyEnvVars.join(' or ')}.`,
+        });
+        return;
+      }
+
+      if (abort.signal.aborted || session.revoked) {
+        sendUnauthorized(req, res);
+        return;
+      }
+      res.writeHead(200, {
+        ...baseHeaders(),
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      res.flushHeaders();
+
+      const sendEvent = (event: Record<string, unknown>): void => {
+        if (!res.writableEnded) res.write(`data: ${JSON.stringify(event)}\n\n`);
+      };
+      const onClose = (): void => {
+        if (!res.writableEnded) abort.abort();
+      };
+      res.on('close', onClose);
+
+      const pending: SessionMessage[] = [...session.history, { role: 'user', content: message }];
+      const requestMessages = pending.map((entry) => ({ role: entry.role, content: entry.content }));
+      const baseUrl = providerId === 'custom' ? config.customBaseUrl : undefined;
+      let reply = '';
+
+      try {
+        await options.providers[providerId].chat(
+          { model, apiKey: keyInfo?.secret, baseUrl, messages: requestMessages, signal: abort.signal },
+          (delta) => {
+            if (!delta) return;
+            reply += delta;
+            sendEvent({ type: 'delta', text: delta });
+          },
         );
-        sendEvent({ type: 'done' });
-      }
-    } catch (error) {
-      if (abort.signal.aborted || isAbortError(error) || (error instanceof ProviderError && error.kind === 'aborted')) {
-        sendEvent({ type: 'error', code: 'stopped', message: 'Stopped. Your message was not added to the conversation.' });
-      } else {
-        const safe = safeError(error, keyInfo?.secret);
-        sendEvent({
-          type: 'error',
-          code: 'error',
-          message: safe.error,
-          ...(safe.hint ? { hint: safe.hint } : {}),
-          ...(reply ? { discarded: true } : {}),
-        });
+        if (!reply) {
+          throw new ProviderError('The provider returned an empty reply.', {
+            kind: 'empty',
+            hint: 'Try again, or pick another model with /models.',
+          });
+        }
+        if (!abort.signal.aborted) {
+          session.history.push(
+            { role: 'user', content: message },
+            { role: 'assistant', content: reply, providerId, model },
+          );
+          sendEvent({ type: 'done' });
+        }
+      } catch (error) {
+        if (abort.signal.aborted || isAbortError(error) || (error instanceof ProviderError && error.kind === 'aborted')) {
+          sendEvent({ type: 'error', code: 'stopped', message: 'Stopped. Your message was not added to the conversation.' });
+        } else {
+          const safe = safeError(error, keyInfo?.secret);
+          sendEvent({
+            type: 'error',
+            code: 'error',
+            message: safe.error,
+            ...(safe.hint ? { hint: safe.hint } : {}),
+            ...(reply ? { discarded: true } : {}),
+          });
+        }
+      } finally {
+        res.off('close', onClose);
+        if (session.activeAbort === abort) session.activeAbort = null;
+        if (!res.writableEnded) res.end();
       }
     } finally {
-      res.off('close', onClose);
       if (session.activeAbort === abort) session.activeAbort = null;
-      if (!res.writableEnded) res.end();
+      if (session.busy === 'chat') session.busy = null;
     }
   }
 
@@ -1198,6 +1317,7 @@ export async function startServeServer(options: ServeServerOptions): Promise<Ser
     pairingLimiter.prune();
   }, 60_000);
   pruneTimer.unref();
+  scheduleCodeExpiry();
 
   const address = server.address();
   const port = typeof address === 'object' && address ? address.port : requestedPort;
@@ -1207,6 +1327,7 @@ export async function startServeServer(options: ServeServerOptions): Promise<Ser
     if (closing) return closing;
     closing = new Promise<void>((resolve) => {
       clearInterval(pruneTimer);
+      clearCodeExpiryTimer();
       manager.revokeAll();
       pairingLimiter.prune();
       try {
@@ -1223,7 +1344,9 @@ export async function startServeServer(options: ServeServerOptions): Promise<Ser
     server,
     host,
     port,
-    pairingCode: manager.code,
+    get pairingCode(): string {
+      return manager.code;
+    },
     manager,
     close,
   };

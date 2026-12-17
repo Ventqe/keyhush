@@ -346,10 +346,14 @@ test('index.html has PWA metadata, offline and pair/chat views, dialogs and acce
     'aria-label="New chat"',
     'role="status"',
     'aria-live="polite"',
+    'enterkeyhint="enter"',
+    '<script src="/keys.js" defer></script>',
+    'The PC prints a fresh code after expiry, lockout or unpair.',
   ]) {
     assert.ok(html.includes(expected), `index.html should include ${JSON.stringify(expected)}`);
   }
 
+  assert.ok(html.indexOf('<script src="/keys.js"') < html.indexOf('<script src="/app.js"'));
   assert.ok(!/<form\b/i.test(html), 'index.html must not contain a form');
   assert.ok(!/https?:\/\//.test(html), 'index.html must not contain an external URL');
   assert.ok(/<label[^>]*for="pair-code"/.test(html));
@@ -358,7 +362,7 @@ test('index.html has PWA metadata, offline and pair/chat views, dialogs and acce
 
 test('service worker caches the app shell and never intercepts API requests', () => {
   const sw = readAsset('sw.js');
-  assert.match(sw, /keyhush-shell-/);
+  assert.match(sw, /keyhush-shell-v3/);
 
   const shellMatch = /var SHELL = \[([\s\S]*?)\];/.exec(sw);
   assert.ok(shellMatch, 'sw.js should list the shell assets');
@@ -368,6 +372,7 @@ test('service worker caches the app shell and never intercepts API requests', ()
     '/index.html',
     '/app.css',
     '/app.js',
+    '/keys.js',
     '/markdown.js',
     '/manifest.webmanifest',
     '/hush.png',
@@ -408,6 +413,13 @@ test('app.js maps plain-English errors, uses safe APIs and registers the service
   assert.ok(js.includes('visualViewport'));
   assert.ok(js.includes('textContent'));
   assert.ok(js.includes("(pointer: coarse)"));
+  assert.ok(js.includes('KeyhushKeys'));
+  assert.ok(js.includes('actionForEnter'));
+  assert.ok(js.includes("window.confirm('Clear this chat? This removes the messages from this phone and the PC.')"));
+  assert.ok(
+    js.includes("window.confirm('Unpair this phone? This ends this session. The PC will show a new pairing code.')"),
+  );
+  assert.ok(js.includes('Check the PC terminal for a new pairing code'));
 
   assert.ok(lower.includes('no api key'), 'missing key mapping');
   assert.ok(lower.includes('model was not found'), 'model not found mapping');
@@ -417,7 +429,7 @@ test('app.js maps plain-English errors, uses safe APIs and registers the service
   assert.ok(js.includes('/api/command'));
   assert.ok(js.includes('/api/unpair'));
 
-  for (const assetName of ['app.js', 'markdown.js']) {
+  for (const assetName of ['app.js', 'markdown.js', 'keys.js']) {
     const source = readAsset(assetName);
     assert.ok(!/https?:\/\//.test(source), `${assetName} must not contain an external URL`);
     assert.ok(
@@ -427,4 +439,28 @@ test('app.js maps plain-English errors, uses safe APIs and registers the service
     assert.ok(!/\beval\s*\(/.test(source), `${assetName} must not use eval`);
   }
   assert.ok(js.includes('className'));
+});
+
+test('keys.js lets touch screens insert a newline and keeps keyboard shortcuts', () => {
+  interface KeysApi {
+    actionForEnter(isCoarsePointer: boolean, event: Record<string, unknown> | null): string;
+  }
+  interface KeysWindow {
+    KeyhushKeys?: KeysApi;
+  }
+  const windowObject: KeysWindow = {};
+  vm.runInNewContext(readAsset('keys.js'), { window: windowObject }, { filename: 'keys.js' });
+  const api = windowObject.KeyhushKeys;
+  assert.ok(api, 'keys.js should expose window.KeyhushKeys');
+
+  assert.equal(api.actionForEnter(true, { key: 'Enter' }), 'newline');
+  assert.equal(api.actionForEnter(true, { key: 'Enter', shiftKey: true }), 'newline');
+  assert.equal(api.actionForEnter(true, { key: 'Enter', ctrlKey: true }), 'send');
+  assert.equal(api.actionForEnter(true, { key: 'Enter', metaKey: true }), 'send');
+  assert.equal(api.actionForEnter(false, { key: 'Enter' }), 'send');
+  assert.equal(api.actionForEnter(false, { key: 'Enter', shiftKey: true }), 'newline');
+  assert.equal(api.actionForEnter(false, { key: 'a' }), 'none');
+  assert.equal(api.actionForEnter(false, { key: 'Enter', isComposing: true }), 'none');
+  assert.equal(api.actionForEnter(false, { key: 'Enter', keyCode: 229 }), 'none');
+  assert.equal(api.actionForEnter(false, null), 'none');
 });

@@ -402,6 +402,7 @@ test('PWA and phone assets use correct content types and cache headers, with HEA
   const expectations: Array<{ path: string; type: RegExp; cache: string }> = [
     { path: '/app.css', type: /text\/css/, cache: 'no-cache' },
     { path: '/app.js', type: /javascript/, cache: 'no-cache' },
+    { path: '/keys.js', type: /javascript/, cache: 'no-cache' },
     { path: '/markdown.js', type: /javascript/, cache: 'no-cache' },
     { path: '/sw.js', type: /javascript/, cache: 'no-cache' },
     { path: '/manifest.webmanifest', type: /application\/manifest\+json/, cache: 'public, max-age=3600' },

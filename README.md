@@ -156,13 +156,16 @@ npx github:Ventqe/keyhush serve --lan
 
 Use `--port <number>` if port 7575 is busy. Use `--host <address>` to bind one
 address. `--lan` and `--host` are opt-in. Without them, the server listens only
-on `127.0.0.1`, and no other device can connect.
+on `127.0.0.1`, and no other device can connect. The default PC-only banner has
+no phone QR code, because a phone cannot reach `127.0.0.1`. For phone use on the
+same Wi-Fi, run with `--lan` (or `--host` with an address your phone can reach).
 
 **2. Open the address, install it, and enter the pairing code.**
 
-The terminal prints the address, a one-time 6-digit pairing code and a QR code
-of the address. Open the address on your phone, install the app on your home
-screen, then type the code. To install on iPhone:
+With `--lan` or `--host`, the terminal prints the phone address, a QR code of
+that address and a one-time 6-digit pairing code. Open the address on your
+phone, install the app on your home screen, then type the code. To install on
+iPhone:
 
 1. On your PC, run `npx github:Ventqe/keyhush serve --lan`.
 2. Connect your iPhone to the same Wi-Fi network.
@@ -190,17 +193,22 @@ $ npx github:Ventqe/keyhush serve --lan
   One use only. Expires in 5 minutes.
 ```
 
-- The code is single-use and expires after 5 minutes. After 5 wrong codes,
-  pairing locks until you restart the server. The server prints one code per run.
+- The code is single-use and expires after 5 minutes. Five wrong codes pause
+  pairing for that client for about a minute, then the client can try again. If
+  the phone sends a right code but the response is lost, the same phone can
+  retry the same code for 15 seconds.
 - Pairing attempts are rate limited per client IP: 20 attempts per 5 minutes. A
-  rate-limited request gets HTTP 429 with `Retry-After`. The 5-wrong-code lock
-  still applies.
+  rate-limited or locked-out request gets HTTP 429 with `Retry-After`. The
+  cooldown is per client, so one device cannot lock pairing for everyone.
+- When the code expires, a client locks out, or you tap **Unpair this phone**,
+  the PC rotates the code and prints a fresh code on a new line. The server
+  does not need a restart to pair again.
 - The session token stays in the phone browser as an `HttpOnly`,
   `SameSite=Strict` cookie. On the PC, only a SHA-256 hash of the token is stored.
 - Sessions expire after 12 hours. After expiry, the page shows a clear
-  **Pair again** path. Because the server prints one code per run, restart
-  `keyhush serve` on the PC for a new code. **Unpair this phone** in the page
-  settings ends the session and revokes the token on the PC. `Ctrl+C` on the PC
+  **Pair again** path and asks you to check the PC terminal for the new code.
+  **Unpair this phone** in the page settings ends the session and revokes the
+  token on the PC, then prints a fresh code for another phone. `Ctrl+C` on the PC
   stops the server and ends all sessions.
 
 **3. Chat.**
@@ -209,7 +217,8 @@ $ npx github:Ventqe/keyhush serve --lan
   lists, inline code and fenced code blocks. Each code block has a **Copy**
   button.
 - Tap the send button to send. Tap the stop button to cancel a reply in
-  progress; the partial turn is discarded. **New chat** clears the conversation.
+  progress; the partial turn is discarded. **New chat** asks for confirmation,
+  then clears the conversation. **Unpair this phone** also asks for confirmation.
 - The input grows for multi-line messages and stays above the phone keyboard.
   On a phone, Return adds a new line and the send button sends. On a keyboard,
   Enter sends and Shift+Enter adds a new line.
@@ -223,7 +232,8 @@ $ npx github:Ventqe/keyhush serve --lan
 - The help button opens a tidy sheet with the phone commands: `/help`,
   `/clear`, `/status`, `/provider [name]`, `/model [id]` and `/models [all]`.
   `/exit` and `/quit` are not needed: tap **Unpair this phone** to end the
-  session. The phone page does not have `/memory`, `/image`, `/cost`, `/theme`,
+  session and print a new code on the PC. The phone page does not have
+  `/memory`, `/image`, `/cost`, `/theme`,
   `/compare`, `/duo`, `/swarm` or `/undo`; use the terminal for those.
 - Errors appear in plain English. Missing key, model not found, session expired
   and computer offline each say what to do next.
@@ -268,8 +278,10 @@ HTTP, as warned below.
   served with the right content types and cache headers.
 - **Only the PC talks to the provider.** The phone talks only to the PC. The
   page loads no external scripts, fonts, CDNs or analytics, and has no HTML forms.
-- **One pairing at a time.** A server run accepts one pairing code, which can be
-  used once. To pair another phone, stop the server and start it again.
+- **One pairing at a time.** A code pairs one phone and is then used. The PC
+  prints a fresh code after the code expires, a lockout, or **Unpair this
+  phone**. To pair another phone sooner, tap Unpair on the first phone (if you
+  still have it) or stop the server and start it again.
 
 ## Free ways to use it
 
@@ -950,9 +962,10 @@ What "unavailable" means:
 - **The phone page is locked down.** The phone browser never receives an API
   key, not even a masked one. The session token lives in an HttpOnly,
   SameSite=Strict cookie; only its SHA-256 hash is stored on the PC. The
-  one-use pairing code expires after 5 minutes, locks after 5 wrong tries, and
-  pairing attempts are rate limited per client IP (20 per 5 minutes, HTTP 429
-  with `Retry-After`). The page loads no external scripts, fonts, CDNs or
+  one-use pairing code expires after 5 minutes. After 5 wrong tries that client
+  gets a 60-second cooldown, not a global lock, and the code rotates. Pairing
+  attempts are rate limited per client IP (20 per 5 minutes, HTTP 429 with
+  `Retry-After`). The page loads no external scripts, fonts, CDNs or
   analytics and has no HTML forms. With `--lan`, traffic is plain HTTP and not
   encrypted on Wi-Fi: use trusted Wi-Fi or Tailscale, and never expose the port
   to the internet.
@@ -988,11 +1001,13 @@ the reporting steps, design notes, known limits and scope.
   sets), `/undo` (normal and multi-model exchanges removed from later context,
   `/clear` resets undo), and multi-model config validation. No real keys or
   network calls are used.
-- v0.2.0 tests cover `keyhush serve` with fake keys and a mocked provider:
-  option parsing and the `--lan` warning, pairing code expiry, one-time use and
-  lockout, session token expiry, unpair revocation and shutdown, unpaired chat
-  and command refusal, phone commands, per-session history, streaming, and that
-  no key or masked key appears in server responses or logs. The built-in QR
+- Serve tests cover `keyhush serve` with fake keys and a mocked provider:
+  option parsing and the `--lan` warning, QR hiding on loopback, pairing code
+  expiry rotation, one-time use with a brief lost-response retry, per-client
+  cooldown and lockout rotation, session token expiry, unpair revocation and
+  re-arm, shutdown, unpaired chat and command refusal, 409 on concurrent chat
+  and commands, phone commands, per-session history, streaming, and that no key,
+  token or pairing code appears in server responses or logs. The built-in QR
   encoder was checked with an external decoder during development.
 - v0.6.0 tests with fake keys and mocked HTTP transports cover every new
   provider (streaming chat request URL, auth header, model body and model-list
@@ -1019,10 +1034,12 @@ the reporting steps, design notes, known limits and scope.
   `/status`, `/model`, `/clear`, `/exit`, piped mode, and no fake key in output.
 - Phone app tests with fake keys and a mocked provider cover the safe
   `/api/providers` and `/api/models` endpoints (auth, redaction, and no key or
-  masked key in responses), pairing attempt rate limiting (HTTP 429 with
-  `Retry-After`), the one-use code, 5-minute expiry and 5-wrong-code lock,
-  session expiry, static asset content types and cache headers, and the
-  manifest, icons and service worker assets.
+  masked key in responses), pairing attempt rate limiting and per-client
+  cooldown (HTTP 429 with `Retry-After`), the one-use code with lost-response
+  retry, 5-minute expiry and code rotation, re-arm after Unpair, session expiry,
+  concurrent chat/command 409 responses, touch newline behavior, Clear and
+  Unpair confirmations, static asset content types and cache headers, and the
+  manifest, icons, keys helper and service worker assets.
 - The phone app was checked in a Chromium browser at a 390 px phone viewport and
   at desktop width against a local `keyhush serve` with a mocked provider:
   pairing, streamed markdown replies, fenced code blocks with Copy, stop, new
