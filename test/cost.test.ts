@@ -214,3 +214,41 @@ test('SessionCostTracker totals tokens and costs per currency, then resets', () 
   assert.equal(tracker.spentIn('USD'), 0);
   assert.equal(tracker.spentIn('GBP'), 0);
 });
+
+test('SessionCostTracker keeps per-provider spend for caps while currency totals cover the session', () => {
+  const tracker = new SessionCostTracker();
+  const openai = estimateCost('openai', 'gpt-6-luna', 1_000_000, 1_000_000);
+  const anthropic = estimateCost('anthropic', 'claude-sonnet-5-5', 200_000, 100_000);
+
+  tracker.record({ promptTokens: 1_000_000, completionTokens: 1_000_000, estimated: false }, openai, 'openai');
+  tracker.record({ promptTokens: 200_000, completionTokens: 100_000, estimated: false }, anthropic, 'anthropic');
+  tracker.record(
+    { promptTokens: 10_000, completionTokens: 5_000, estimated: false },
+    estimateCost('openai', 'gpt-6-luna', 10_000, 5_000),
+    'openai',
+  );
+
+  const openaiAmount = (openai.amount ?? 0) + (10_000 * 0.1 + 5_000 * 0.5) / 1_000_000;
+  assert.ok(Math.abs(tracker.spentFor('openai', 'USD') - openaiAmount) < 1e-12);
+  assert.ok(Math.abs(tracker.spentFor('anthropic', 'USD') - (anthropic.amount ?? 0)) < 1e-12);
+  assert.equal(tracker.spentFor('gemini', 'USD'), 0);
+  assert.ok(Math.abs(tracker.spentIn('USD') - (openaiAmount + (anthropic.amount ?? 0))) < 1e-12);
+
+  // A cap check on one provider uses only that provider's spend.
+  const nextOpenai = estimateCost('openai', 'gpt-6-luna', 1_000, 500);
+  const cap = openaiAmount + 0.000001;
+  const openaiCheck = checkRequestAgainstCap({ cap, spent: tracker.spentFor('openai', 'USD'), estimate: nextOpenai });
+  assert.equal(openaiCheck.checked, true);
+  assert.equal(openaiCheck.ok, false);
+  const anthropicCheck = checkRequestAgainstCap({
+    cap: 5,
+    spent: tracker.spentFor('anthropic', 'USD'),
+    estimate: nextOpenai,
+  });
+  assert.equal(anthropicCheck.ok, true);
+
+  tracker.reset();
+  assert.equal(tracker.spentFor('openai', 'USD'), 0);
+  assert.equal(tracker.spentFor('anthropic', 'USD'), 0);
+  assert.equal(tracker.spentIn('USD'), 0);
+});

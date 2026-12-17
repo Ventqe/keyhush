@@ -44,6 +44,7 @@ import {
   formatModelTarget,
   mergerPrompt,
   parseCompareInput,
+  normalizeModelId,
   parseDuoInput,
   parseModelTarget,
   parseSwarmInput,
@@ -120,18 +121,33 @@ function sourceLabel(info: ResolvedKey): string {
   return 'owner-only file fallback';
 }
 
+function turnsLabel(turns: number): string {
+  return `${turns} ${turns === 1 ? 'turn' : 'turns'}`;
+}
+
+function messagesForProvider(messages: readonly ChatMessage[], provider: ProviderId): ChatMessage[] {
+  if (providerSupportsImages(provider)) return [...messages];
+  const label = PROVIDERS[provider].label;
+  return messages.map((message) => {
+    if (!message.images || message.images.length === 0) return message;
+    const names = message.images.map((image) => image.name).join(', ');
+    const marker = `[Image omitted: ${names}. ${label} does not accept images.]`;
+    return { role: message.role, content: message.content ? `${message.content}\n\n${marker}` : marker };
+  });
+}
+
 const HELP_TEXT = [
   'Commands',
   '  /help              Show this help',
   '  /model [id]        Show or set the model for this provider',
-  '  /models [all]      List available models (OpenRouter: free models by default)',
+  '  /models [all] [filter]  List available models, optionally matching a filter (OpenRouter: free by default)',
   '  /provider [name]   Show or switch provider',
   '  /doctor            Check keyhush, Node.js, config and your providers, with next steps',
   '  /status            Show provider, model, masked key, endpoint, memory and history size',
   '  /theme [name]      Show or change the colour theme (hush, dark, light, plain, contrast)',
   '  /a11y [on|off]     Turn screen reader mode on or off, and save it',
   '  /memory [init]     Show project memory (KEYHUSH.md) or create a starter file',
-  '  /image <path>      Attach a local image to your next message (vision models)',
+  '  /image <path>      Attach an image to your next message (vision models); /image off removes it',
   '  /cost [cap <amt>]  Show session token usage and estimated cost, or set a spend cap',
   '  /compare [question] Compare 2 models, or set a pair with /compare a | b',
   '  /duo [task]        Writer + checker review, or set a pair with /duo writer | checker',
@@ -142,6 +158,7 @@ const HELP_TEXT = [
   '',
   'Tips',
   '  Ctrl+C stops a streaming reply. At an empty prompt, Ctrl+C or Ctrl+D exits.',
+  '  Multi-line input: Shift+Enter, Ctrl+J, Alt+Enter, or a trailing \\ then Enter.',
   '  Tab completes slash commands and arguments.',
   '  Keys are never printed in full. /status shows a masked key only.',
   '  /cost cap 0.50 sets a cap in the provider currency; /cost cap off removes it.',
@@ -151,14 +168,14 @@ const HELP_TEXT_PLAIN = [
   'keyhush commands',
   '/help - Show this help',
   '/model [id] - Show or set the model for this provider',
-  '/models [all] - List available models (OpenRouter: free models by default)',
+  '/models [all] [filter] - List available models, optionally matching a filter (OpenRouter: free by default)',
   '/provider [name] - Show or switch provider',
   '/doctor - Check keyhush, Node.js, config and your providers, with next steps',
   '/status - Show provider, model, masked key, endpoint, memory and history size',
   '/theme [name] - Show or change the colour theme (hush, dark, light, plain, contrast)',
   '/a11y [on|off] - Turn screen reader mode on or off, and save it',
   '/memory [init] - Show project memory (KEYHUSH.md) or create a starter file',
-  '/image <path> - Attach a local image to your next message (vision models)',
+  '/image <path> - Attach an image to your next message (vision models); /image off removes it',
   '/cost [cap <amount>] - Show session token usage and estimated cost, or set a spend cap',
   '/compare [question] - Compare 2 models, or set a pair with /compare a | b',
   '/duo [task] - Writer and checker review, or set a pair with /duo writer | checker',
@@ -169,6 +186,7 @@ const HELP_TEXT_PLAIN = [
   '',
   'Tips',
   'Ctrl+C stops a streaming reply. At an empty prompt, Ctrl+C or Ctrl+D exits.',
+  'Multi-line input: Shift+Enter, Ctrl+J, Alt+Enter, or a trailing backslash, then Enter.',
   'Tab completes slash commands and arguments.',
   'Keys are never printed in full. /status shows a masked key only.',
   '/cost cap 0.50 sets a cap in the provider currency; /cost cap off removes it.',
@@ -344,10 +362,16 @@ class ChatSession {
     return Number.isInteger(amount * 100) ? amount.toFixed(2) : String(amount);
   }
 
+  private spinnerEnabled(): boolean {
+    if (!this.interactive || this.style.accessible) return false;
+    if (process.env.NO_COLOR !== undefined || process.env.TERM === 'dumb') return false;
+    return this.style.enabled || this.style.theme === 'plain';
+  }
+
   private makeSpinner(): Spinner {
     return new Spinner({
       out: this.out,
-      enabled: this.interactive && this.style.enabled && !this.style.accessible,
+      enabled: this.spinnerEnabled(),
       style: this.style,
       accessible: this.style.accessible,
     });
@@ -380,13 +404,39 @@ class ChatSession {
     return model ? { provider: this.config.provider, model } : null;
   }
 
-  private async loadCommandMemory(): Promise<ProjectMemory | null> {
+  private async loadMemoryForRequest(): Promise<{ ok: true; memory: ProjectMemory | null } | { ok: false }> {
     try {
-      return await loadProjectMemory(this.cwd);
+      return { ok: true, memory: await loadProjectMemory(this.cwd) };
     } catch (error) {
       this.printError(error);
-      return null;
+      return { ok: false };
     }
+  }
+
+  private computeCallUsage(
+    provider: ProviderId,
+    model: string,
+    fallbackInputTokens: number,
+    providerUsage: { promptTokens?: number; completionTokens?: number },
+    partialText: string,
+  ): { usage: TokenUsage; cost: CostEstimate } | null {
+    const hasUsage = providerUsage.promptTokens !== undefined || providerUsage.completionTokens !== undefined;
+    if (!hasUsage && !partialText.trim()) return null;
+    const promptTokens = providerUsage.promptTokens ?? Math.max(0, fallbackInputTokens);
+    const completionTokens = providerUsage.completionTokens ?? estimateTokens(partialText);
+    const estimated = providerUsage.promptTokens === undefined || providerUsage.completionTokens === undefined;
+    const usage: TokenUsage = { promptTokens, completionTokens, estimated };
+    const cost = estimateCost(provider, model, promptTokens, completionTokens);
+    return { usage, cost };
+  }
+
+  private refusePendingImage(command: string): boolean {
+    if (!this.pendingImage) return false;
+    this.errorLine(
+      `An image is attached: ${this.pendingImage.name}.`,
+      `Remove it with /image off before using /${command}.`,
+    );
+    return true;
   }
 
   private async prepareTarget(
@@ -494,7 +544,7 @@ class ChatSession {
         free: same.every((estimate) => estimate.free),
         local: same.every((estimate) => estimate.local),
       };
-      const check = checkRequestAgainstCap({ cap, spent: this.costTracker.spentIn(currency), estimate: combined });
+      const check = checkRequestAgainstCap({ cap, spent: this.costTracker.spentFor(provider, currency), estimate: combined });
       if (check.checked && !check.ok) {
         const estimateText = formatAmount(amount, currency);
         const capText = `${this.formatCapValue(cap)} ${currency}`;
@@ -508,12 +558,18 @@ class ChatSession {
     return breaches;
   }
 
-  private async confirmMultiCaps(readyTargets: readonly ReadyTarget[], estimates: readonly CostEstimate[]): Promise<boolean> {
+  private async confirmMultiCaps(
+    readyTargets: readonly ReadyTarget[],
+    estimates: readonly CostEstimate[],
+    options: { afterWriter?: boolean } = {},
+  ): Promise<boolean> {
     const breaches = this.capBreaches(readyTargets, estimates);
     if (breaches.length === 0) return true;
     const message = breaches[0] ?? 'The estimated cost would pass your spend cap.';
+    const writerSent = options.afterWriter === true;
     if (!this.interactive) {
-      this.errorLine(`${message} The request was stopped to stay under the cap.`, 'Use /cost cap <amount> or /cost cap off to change it.');
+      const hint = `Use /cost cap <amount> or /cost cap off to change it.${writerSent ? ' The writer reply was already sent and counted.' : ''}`;
+      this.errorLine(`${message} The request was stopped to stay under the cap.`, hint);
       return false;
     }
     this.out(`${this.style.yellow(`${message} Continue anyway? [y/N] `)}\n`);
@@ -525,7 +581,11 @@ class ChatSession {
     }
     const yes = (answer ?? '').trim().toLowerCase();
     if (yes !== 'y' && yes !== 'yes') {
-      this.out('Request stopped. Nothing was sent.\n');
+      this.out(
+        writerSent
+          ? 'Request stopped. The writer reply was already sent and counted.\n'
+          : 'Request stopped. Nothing was sent.\n',
+      );
       return false;
     }
     return true;
@@ -541,6 +601,7 @@ class ChatSession {
     const label = formatModelTarget(ready.target);
     const started = Date.now();
     let text = '';
+    let recorded = false;
     const providerUsage: { promptTokens?: number; completionTokens?: number } = {};
     try {
       await this.providers[ready.target.provider].chat(
@@ -573,31 +634,50 @@ class ChatSession {
           onDelta?.(delta);
         },
       );
-      if (!text) {
+      if (!text.trim()) {
         throw new ProviderError('The provider returned an empty reply.', {
           kind: 'empty',
           hint: 'Try again, or pick another model with /models.',
         });
       }
       const elapsedMs = Math.max(0, Date.now() - started);
-      const promptTokens = providerUsage.promptTokens ?? estimate.inputTokens;
-      const completionTokens = providerUsage.completionTokens ?? estimateTokens(text);
-      const usageEstimated = providerUsage.promptTokens === undefined || providerUsage.completionTokens === undefined;
-      const usage: TokenUsage = { promptTokens, completionTokens, estimated: usageEstimated };
-      const cost = estimateCost(ready.target.provider, ready.target.model, promptTokens, completionTokens);
-      this.costTracker.record(usage, cost);
+      const details = this.computeCallUsage(
+        ready.target.provider,
+        ready.target.model,
+        estimate.inputTokens,
+        providerUsage,
+        text,
+      );
+      const usage: TokenUsage = details?.usage ?? {
+        promptTokens: estimate.inputTokens,
+        completionTokens: estimateTokens(text),
+        estimated: true,
+      };
+      const cost = details?.cost ?? estimateCost(ready.target.provider, ready.target.model, usage.promptTokens, usage.completionTokens);
+      this.costTracker.record(usage, cost, ready.target.provider);
+      recorded = true;
       return {
         ok: true,
         target: ready.target,
         label,
         text,
         elapsedMs,
-        promptTokens,
-        completionTokens,
-        usageEstimated,
+        promptTokens: usage.promptTokens,
+        completionTokens: usage.completionTokens,
+        usageEstimated: usage.estimated,
         cost,
       };
     } catch (error) {
+      if (!recorded) {
+        const details = this.computeCallUsage(
+          ready.target.provider,
+          ready.target.model,
+          estimate.inputTokens,
+          providerUsage,
+          text,
+        );
+        if (details) this.costTracker.record(details.usage, details.cost, ready.target.provider);
+      }
       const info = describeError(error);
       const aborted = isAbortError(error) || (error instanceof ProviderError && error.kind === 'aborted');
       return {
@@ -619,7 +699,7 @@ class ChatSession {
     signal: AbortSignal,
   ): Promise<ModelCallResult> {
     const spinner = this.makeSpinner();
-    const enabled = this.interactive && this.style.enabled;
+    const enabled = this.spinnerEnabled();
     if (enabled) spinner.start();
     try {
       return await this.callModel(ready, messages, estimate, signal);
@@ -633,7 +713,7 @@ class ChatSession {
     signal: AbortSignal,
   ): Promise<ModelCallResult[]> {
     const spinner = this.makeSpinner();
-    const enabled = this.interactive && this.style.enabled;
+    const enabled = this.spinnerEnabled();
     if (enabled) spinner.start();
     try {
       return await Promise.all(runs.map((run) => this.callModel(run.ready, run.messages, run.estimate, signal)));
@@ -674,17 +754,14 @@ class ChatSession {
     if (this.pendingImage && !providerSupportsImages(providerId)) {
       this.errorLine(
         imageNotSupportedError(providerId),
-        'Switch provider with /provider, or use /clear to remove the image.',
+        'Switch provider with /provider, or remove the image with /image off.',
       );
       return;
     }
 
-    let memory: ProjectMemory | null = null;
-    try {
-      memory = await loadProjectMemory(this.cwd);
-    } catch (error) {
-      this.printError(error);
-    }
+    const loadedMemory = await this.loadMemoryForRequest();
+    if (!loadedMemory.ok) return;
+    const memory = loadedMemory.memory;
 
     const userMessage: ChatMessage = {
       role: 'user',
@@ -692,13 +769,13 @@ class ChatSession {
       ...(this.pendingImage ? { images: [this.pendingImage.image] } : {}),
     };
     const pending: ChatMessage[] = [...this.history, userMessage];
-    const requestMessages = injectMemory(pending, memory);
+    const requestMessages = injectMemory(messagesForProvider(pending, providerId), memory);
 
     const estimate = estimateRequest(providerId, model, requestMessages);
     const cap = getCostCap(this.config, providerId);
     const check = checkRequestAgainstCap({
       cap,
-      spent: this.costTracker.spentIn(estimate.currency),
+      spent: this.costTracker.spentFor(providerId, estimate.currency),
       estimate,
     });
     if (!estimate.known && cap !== undefined) {
@@ -741,7 +818,7 @@ class ChatSession {
     const abort = new AbortController();
     this.activeAbort = abort;
     const baseUrl = providerId === 'custom' ? this.config.customBaseUrl : undefined;
-    const spinnerEnabled = this.interactive && this.style.enabled && !this.style.accessible;
+    const spinnerEnabled = this.spinnerEnabled();
     const spinner = new Spinner({
       out: this.out,
       enabled: spinnerEnabled,
@@ -750,16 +827,30 @@ class ChatSession {
     });
     const stream = new MarkdownStream(this.style);
     let labelWritten = false;
+    let leading = '';
     const writeLabel = (): void => {
       if (labelWritten) return;
       labelWritten = true;
       spinner.stop();
       this.out(this.aiLabel());
     };
-    if (!spinnerEnabled) writeLabel();
-    else spinner.start();
+    const writeReady = (ready: string): void => {
+      if (!ready) return;
+      if (!labelWritten && !ready.trim()) {
+        leading += ready;
+        return;
+      }
+      writeLabel();
+      if (leading) {
+        this.out(leading);
+        leading = '';
+      }
+      this.out(ready);
+    };
+    if (spinnerEnabled) spinner.start();
 
     let reply = '';
+    let recorded = false;
     const providerUsage: { promptTokens?: number; completionTokens?: number } = {};
     try {
       await this.providers[providerId].chat(
@@ -788,13 +879,11 @@ class ChatSession {
         },
         (delta) => {
           if (!delta) return;
-          writeLabel();
           reply += delta;
-          const ready = stream.write(delta);
-          if (ready) this.out(ready);
+          writeReady(stream.write(delta));
         },
       );
-      if (!reply) {
+      if (!reply.trim()) {
         throw new ProviderError('The provider returned an empty reply.', {
           kind: 'empty',
           hint: 'Try again, or pick another model with /models.',
@@ -802,30 +891,34 @@ class ChatSession {
       }
       spinner.stop();
       const tail = stream.flush();
-      if (tail) this.out(tail);
+      if (tail) writeReady(tail);
       this.out('\n\n');
       // Add the turn only after it completes. A failed or stopped turn is not kept.
-      const promptTokens = providerUsage.promptTokens ?? estimate.inputTokens;
-      const completionTokens = providerUsage.completionTokens ?? estimateTokens(reply);
-      const usage: TokenUsage = {
-        promptTokens,
-        completionTokens,
-        estimated: providerUsage.promptTokens === undefined || providerUsage.completionTokens === undefined,
-      };
-      this.costTracker.record(usage, estimateCost(providerId, model, promptTokens, completionTokens));
+      const details = this.computeCallUsage(providerId, model, estimate.inputTokens, providerUsage, reply);
+      if (details) {
+        this.costTracker.record(details.usage, details.cost, providerId);
+        recorded = true;
+      }
       this.history.push(userMessage, { role: 'assistant', content: reply });
       this.exchanges.push('message');
       this.pendingImage = null;
     } catch (error) {
       spinner.stop();
       const tail = stream.flush();
-      if (tail) this.out(tail);
-      this.out('\n');
+      if (tail && (labelWritten || tail.trim())) writeReady(tail);
+      if (labelWritten) this.out('\n');
+      if (!recorded) {
+        const details = this.computeCallUsage(providerId, model, estimate.inputTokens, providerUsage, reply);
+        if (details) {
+          this.costTracker.record(details.usage, details.cost, providerId);
+          recorded = true;
+        }
+      }
       if (isAbortError(error) || (error instanceof ProviderError && error.kind === 'aborted')) {
         this.out(`${this.style.yellow('Stopped.')} ${this.style.dim('Your message was not added to the conversation.')}\n`);
       } else {
         this.printError(error);
-        if (reply) this.out(`${this.style.dim('  (The partial reply was discarded.)')}\n`);
+        if (reply.trim()) this.out(`${this.style.dim('  (The partial reply was discarded.)')}\n`);
       }
     } finally {
       spinner.stop();
@@ -962,15 +1055,22 @@ class ChatSession {
       return;
     }
 
+    let modelId: string;
+    try {
+      modelId = normalizeModelId(arg);
+    } catch (error) {
+      this.printError(error);
+      return;
+    }
     let next: Config;
     try {
-      next = withModel(this.config, arg);
+      next = withModel(this.config, modelId);
     } catch (error) {
       this.printError(error);
       return;
     }
     if (!(await this.persist(next))) return;
-    this.out(`${this.style.green('Model set to')} ${next.models[next.provider] ?? arg} ${this.style.dim(`(${meta.label})`)}. ${this.style.dim('History kept.')}\n`);
+    this.out(`${this.style.green('Model set to')} ${next.models[next.provider] ?? modelId} ${this.style.dim(`(${meta.label})`)}. ${this.style.dim('History kept.')}\n`);
   }
 
   private async commandProvider(arg: string): Promise<void> {
@@ -1155,7 +1255,7 @@ class ChatSession {
       if (this.pendingImage) {
         this.out(`Image: ${this.pendingImage.name} (${formatImageSize(this.pendingImage.bytes)})\n`);
       }
-      this.out(`History: ${this.history.length} messages (${turns} turns)\n`);
+      this.out(`History: ${this.history.length} messages (${turnsLabel(turns)})\n`);
     } else {
       this.out(`  provider  ${meta.label}\n`);
       this.out(`  model     ${model}\n`);
@@ -1167,7 +1267,7 @@ class ChatSession {
       if (this.pendingImage) {
         this.out(`  image     ${this.pendingImage.name} (${formatImageSize(this.pendingImage.bytes)})\n`);
       }
-      this.out(`  history   ${this.history.length} messages (${turns} turns)\n`);
+      this.out(`  history   ${this.history.length} messages (${turnsLabel(turns)})\n`);
     }
 
     if (id === 'ollama') {
@@ -1218,6 +1318,7 @@ class ChatSession {
     const next = withTheme(this.config, parsed);
     if (!(await this.persist(next))) return;
     this.style = this.style.withTheme(parsed);
+    this.input.setStyle(this.style);
     this.out(`${this.style.green('Theme set to')} ${THEMES[parsed].label} ${this.style.dim(`(${parsed})`)}.\n`);
   }
 
@@ -1269,17 +1370,27 @@ class ChatSession {
     if (!arg) {
       if (this.pendingImage) {
         this.out(
-          `Attached: ${this.pendingImage.name} (${formatImageSize(this.pendingImage.bytes)}, ${this.pendingImage.mimeType}). It will be sent with your next message. Use /clear to remove it.\n`,
+          `Attached: ${this.pendingImage.name} (${formatImageSize(this.pendingImage.bytes)}, ${this.pendingImage.mimeType}). It will be sent with your next message. Use /image off to remove it.\n`,
         );
       } else {
         this.out('No image attached. Use /image <path> to attach a PNG, JPEG, GIF or WebP image.\n');
       }
       return;
     }
+    const option = arg.trim().toLowerCase();
+    if (option === 'off' || option === 'clear' || option === 'remove' || option === 'none') {
+      if (this.pendingImage) {
+        this.pendingImage = null;
+        this.out('Attached image removed.\n');
+      } else {
+        this.out('No image attached.\n');
+      }
+      return;
+    }
     if (!providerSupportsImages(this.config.provider)) {
       this.errorLine(
         imageNotSupportedError(this.config.provider),
-        'Switch provider with /provider, or send a text-only message.',
+        'Switch provider with /provider, or remove an attached image with /image off.',
       );
       return;
     }
@@ -1294,7 +1405,7 @@ class ChatSession {
       const loaded = await loadImageAttachment(rawPath, this.cwd);
       this.pendingImage = loaded;
       this.out(
-        `${this.style.green('Attached image:')} ${loaded.name} (${formatImageSize(loaded.bytes)}, ${loaded.mimeType}). ${this.style.dim('It will be sent with your next message. Use /clear to remove it.')}\n`,
+        `${this.style.green('Attached image:')} ${loaded.name} (${formatImageSize(loaded.bytes)}, ${loaded.mimeType}). ${this.style.dim('It will be sent with your next message. Use /image off or /clear to remove it.')}\n`,
       );
     } catch (error) {
       this.printError(error);
@@ -1363,6 +1474,7 @@ class ChatSession {
     const cap = getCostCap(this.config, providerId);
 
     this.out(`${this.style.bold('Cost')} ${this.style.dim('(estimates)')}\n`);
+    this.out(`${this.style.dim('  Stopped and failed calls are included.')}\n`);
     if (totals.requests === 0) {
       this.out('  No requests yet this session.\n');
     } else {
@@ -1394,7 +1506,7 @@ class ChatSession {
     if (cap === undefined) {
       this.out(`  spend cap none ${this.style.dim(`(use /cost cap <amount> in ${currency} or /cost cap off)`)}\n`);
     } else {
-      const spent = this.costTracker.spentIn(currency);
+      const spent = this.costTracker.spentFor(providerId, currency);
       const remaining = cap - spent;
       this.out(`  spend cap ${this.formatCapValue(cap)} ${currency} (${meta.label})\n`);
       if (remaining >= 0) {
@@ -1416,7 +1528,7 @@ class ChatSession {
     this.out(
       `${this.style.green('Undo:')} removed 2 messages from history (your message and the assistant reply${kind === 'message' ? '' : ` for ${kind}`}).\n`,
     );
-    this.out(`${this.style.dim(`History is now ${this.history.length} messages (${this.history.length / 2} turns).`)}\n`);
+    this.out(`${this.style.dim(`History is now ${this.history.length} messages (${turnsLabel(this.history.length / 2)}).`)}\n`);
   }
 
   private async commandCompare(arg: string): Promise<void> {
@@ -1451,6 +1563,7 @@ class ChatSession {
       this.errorLine('Add a question for /compare.', 'For example: /compare explain this error');
       return;
     }
+    if (this.refusePendingImage('compare')) return;
 
     let targets: ModelTarget[];
     if (input.models) {
@@ -1477,13 +1590,22 @@ class ChatSession {
       this.errorLine('Compare needs exactly 2 models.', 'Use /compare modelA | modelB to set a pair.');
       return;
     }
+    if (new Set(targets.map(formatModelTarget)).size !== targets.length) {
+      this.errorLine('Compare needs two different models.', 'Choose a different provider or model for each side.');
+      return;
+    }
 
     const prepared = await this.prepareTargets(targets);
     if (!prepared) return;
-    const memory = await this.loadCommandMemory();
-    const workerMessages = injectMemory([...this.history, { role: 'user', content: question }], memory);
-    const estimates = prepared.map((ready) =>
-      estimateRequest(ready.target.provider, ready.target.model, workerMessages, 800),
+    const loadedMemory = await this.loadMemoryForRequest();
+    if (!loadedMemory.ok) return;
+    const memory = loadedMemory.memory;
+    const baseWorkerMessages: ChatMessage[] = [...this.history, { role: 'user', content: question }];
+    const workerMessages = prepared.map((ready) =>
+      injectMemory(messagesForProvider(baseWorkerMessages, ready.target.provider), memory),
+    );
+    const estimates = prepared.map((ready, index) =>
+      estimateRequest(ready.target.provider, ready.target.model, workerMessages[index]!, 800),
     );
     if (!(await this.confirmMultiCaps(prepared, estimates))) return;
     if (input.models) {
@@ -1499,49 +1621,60 @@ class ChatSession {
     const abort = new AbortController();
     this.activeAbort = abort;
     const spinner = this.makeSpinner();
-    const spinnerEnabled = this.interactive && this.style.enabled;
+    const spinnerEnabled = this.spinnerEnabled();
     if (spinnerEnabled) spinner.start();
 
     // Reply 1 streams live as tokens arrive. Reply 2 is buffered, then replayed
-    // (and keeps streaming live) once reply 1 finishes, so the labelled sections
-    // never mix on screen.
-    const firstDisplay: {
-      headerShown: boolean;
-      stream: MarkdownStream | null;
-      lastNewline: boolean;
-    } = { headerShown: false, stream: null, lastNewline: true };
+    // once reply 1 finishes, so the labelled sections never mix on screen.
+    // Labels and headers appear only when visible rendered text is ready.
     const compareHeading = (label: string): string =>
       this.style.accessible
         ? `\n${this.style.bold(`Answer from ${label}:`)}\n`
         : `\n${this.style.bold(`── ${label} ──`)}\n`;
-    const showFirstHeader = (): void => {
+    const firstDisplay: {
+      headerShown: boolean;
+      stream: MarkdownStream | null;
+      lastNewline: boolean;
+      leading: string;
+    } = { headerShown: false, stream: null, lastNewline: true, leading: '' };
+    const revealFirst = (): void => {
+      if (spinnerEnabled) spinner.stop();
       if (firstDisplay.headerShown) return;
       firstDisplay.headerShown = true;
-      firstDisplay.stream = new MarkdownStream(this.style);
-      firstDisplay.lastNewline = true;
       this.out(compareHeading(firstLabel));
+    };
+    const ensureFirstStream = (): MarkdownStream => {
+      if (!firstDisplay.stream) {
+        firstDisplay.stream = new MarkdownStream(this.style);
+        firstDisplay.lastNewline = true;
+      }
+      return firstDisplay.stream;
+    };
+    const writeFirstReady = (ready: string): void => {
+      if (!ready) return;
+      if (!firstDisplay.headerShown && !ready.trim()) {
+        firstDisplay.leading += ready;
+        return;
+      }
+      revealFirst();
+      if (firstDisplay.leading) {
+        this.out(firstDisplay.leading);
+        firstDisplay.leading = '';
+      }
+      this.out(ready);
+      firstDisplay.lastNewline = ready.endsWith('\n');
     };
     const flushFirstStream = (): void => {
       const stream = firstDisplay.stream;
       if (!stream) return;
       firstDisplay.stream = null;
       const tail = stream.flush();
-      if (tail) {
-        this.out(tail);
-        firstDisplay.lastNewline = tail.endsWith('\n');
-      }
+      if (tail) writeFirstReady(tail);
     };
     const onFirstDelta = (delta: string): void => {
       if (!delta) return;
-      if (spinnerEnabled) spinner.stop();
-      showFirstHeader();
-      const stream = firstDisplay.stream;
-      if (!stream) return;
-      const ready = stream.write(delta);
-      if (ready) {
-        this.out(ready);
-        firstDisplay.lastNewline = ready.endsWith('\n');
-      }
+      const stream = ensureFirstStream();
+      writeFirstReady(stream.write(delta));
     };
     const secondBuffer: string[] = [];
     const secondDisplay: {
@@ -1549,23 +1682,42 @@ class ChatSession {
       headerShown: boolean;
       stream: MarkdownStream | null;
       lastNewline: boolean;
-    } = { started: false, headerShown: false, stream: null, lastNewline: true };
+      leading: string;
+    } = { started: false, headerShown: false, stream: null, lastNewline: true, leading: '' };
+    const revealSecond = (): void => {
+      if (spinnerEnabled) spinner.stop();
+      if (secondDisplay.headerShown) return;
+      secondDisplay.headerShown = true;
+      this.out(compareHeading(secondLabel));
+    };
+    const ensureSecondStream = (): MarkdownStream => {
+      if (!secondDisplay.stream) {
+        secondDisplay.stream = new MarkdownStream(this.style);
+        secondDisplay.lastNewline = true;
+      }
+      return secondDisplay.stream;
+    };
+    const writeSecondReady = (ready: string): void => {
+      if (!ready) return;
+      if (!secondDisplay.headerShown && !ready.trim()) {
+        secondDisplay.leading += ready;
+        return;
+      }
+      revealSecond();
+      if (secondDisplay.leading) {
+        this.out(secondDisplay.leading);
+        secondDisplay.leading = '';
+      }
+      this.out(ready);
+      secondDisplay.lastNewline = ready.endsWith('\n');
+    };
     const startSecondDisplay = (): void => {
       if (secondDisplay.started) return;
       secondDisplay.started = true;
-      if (spinnerEnabled) spinner.stop();
-      secondDisplay.headerShown = true;
-      const stream = new MarkdownStream(this.style);
-      secondDisplay.stream = stream;
-      secondDisplay.lastNewline = true;
-      this.out(compareHeading(secondLabel));
+      const stream = ensureSecondStream();
       while (secondBuffer.length > 0) {
         const chunk = secondBuffer.shift()!;
-        const ready = stream.write(chunk);
-        if (ready) {
-          this.out(ready);
-          secondDisplay.lastNewline = ready.endsWith('\n');
-        }
+        writeSecondReady(stream.write(chunk));
       }
     };
     const onSecondDelta = (delta: string): void => {
@@ -1576,48 +1728,43 @@ class ChatSession {
       }
       const stream = secondDisplay.stream;
       if (!stream) return;
-      const ready = stream.write(delta);
-      if (ready) {
-        this.out(ready);
-        secondDisplay.lastNewline = ready.endsWith('\n');
-      }
+      writeSecondReady(stream.write(delta));
     };
     const flushSecondStream = (): void => {
       const stream = secondDisplay.stream;
       if (!stream) return;
       secondDisplay.stream = null;
       const tail = stream.flush();
-      if (tail) {
-        this.out(tail);
-        secondDisplay.lastNewline = tail.endsWith('\n');
-      }
+      if (tail) writeSecondReady(tail);
     };
 
-    const firstPromise = this.callModel(firstReady, workerMessages, estimates[0]!, abort.signal, onFirstDelta);
-    const secondPromise = this.callModel(secondReady, workerMessages, estimates[1]!, abort.signal, onSecondDelta);
+    const firstPromise = this.callModel(firstReady, workerMessages[0]!, estimates[0]!, abort.signal, onFirstDelta);
+    const secondPromise = this.callModel(secondReady, workerMessages[1]!, estimates[1]!, abort.signal, onSecondDelta);
     let results: ModelCallResult[] = [];
     try {
       const firstResult = await firstPromise;
-      if (spinnerEnabled) spinner.stop();
-
       if (firstResult.ok) {
-        if (!firstDisplay.headerShown) {
-          showFirstHeader();
-          flushFirstStream();
-          this.writeRenderedReply(firstResult.text);
-        } else {
-          flushFirstStream();
-          if (!firstDisplay.lastNewline) this.out('\n');
+        if (!firstDisplay.stream && !firstDisplay.headerShown) {
+          const stream = ensureFirstStream();
+          writeFirstReady(stream.write(firstResult.text));
         }
+        flushFirstStream();
+        if (!firstDisplay.headerShown) {
+          const rendered = this.renderReply(firstResult.text);
+          if (rendered) writeFirstReady(rendered);
+        }
+        if (firstDisplay.headerShown && !firstDisplay.lastNewline) this.out('\n');
       } else if (firstResult.aborted) {
+        if (spinnerEnabled) spinner.stop();
         flushFirstStream();
         if (firstDisplay.headerShown && !firstDisplay.lastNewline) this.out('\n');
         await secondPromise;
         this.out(`\n${this.style.yellow('Stopped.')} ${this.style.dim('Nothing was added to the conversation.')}\n`);
         return;
       } else {
+        if (spinnerEnabled) spinner.stop();
+        flushFirstStream();
         if (firstDisplay.headerShown) {
-          flushFirstStream();
           if (!firstDisplay.lastNewline) this.out('\n');
           this.out('\n');
           this.errorLine(firstResult.message, firstResult.hint);
@@ -1628,22 +1775,28 @@ class ChatSession {
       }
 
       startSecondDisplay();
+      if (spinnerEnabled && !secondDisplay.headerShown) spinner.start();
       const secondResult = await secondPromise;
       if (spinnerEnabled) spinner.stop();
       if (!secondResult.ok && secondResult.aborted) {
         flushSecondStream();
+        if (secondDisplay.headerShown && !secondDisplay.lastNewline) this.out('\n');
         this.out(`\n${this.style.yellow('Stopped.')} ${this.style.dim('Nothing was added to the conversation.')}\n`);
         return;
       }
-      flushSecondStream();
       if (secondResult.ok) {
-        if (!secondDisplay.headerShown) {
-          this.out(compareHeading(secondLabel));
-          this.writeRenderedReply(secondResult.text);
-        } else if (!secondDisplay.lastNewline) {
-          this.out('\n');
+        if (!secondDisplay.stream && !secondDisplay.headerShown) {
+          const stream = ensureSecondStream();
+          writeSecondReady(stream.write(secondResult.text));
         }
+        flushSecondStream();
+        if (!secondDisplay.headerShown) {
+          const rendered = this.renderReply(secondResult.text);
+          if (rendered) writeSecondReady(rendered);
+        }
+        if (secondDisplay.headerShown && !secondDisplay.lastNewline) this.out('\n');
       } else {
+        flushSecondStream();
         if (secondDisplay.headerShown) {
           if (!secondDisplay.lastNewline) this.out('\n');
           this.out('\n');
@@ -1726,6 +1879,7 @@ class ChatSession {
       this.errorLine('Add a task for /duo.', 'For example: /duo review this function');
       return;
     }
+    if (this.refusePendingImage('duo')) return;
 
     let targets: ModelTarget[];
     if (input.models) {
@@ -1759,14 +1913,16 @@ class ChatSession {
     const checkerReady = prepared[1]!;
     const writerLabel = formatModelTarget(writerReady.target);
     const checkerLabel = formatModelTarget(checkerReady.target);
-    const memory = await this.loadCommandMemory();
+    const loadedMemory = await this.loadMemoryForRequest();
+    if (!loadedMemory.ok) return;
+    const memory = loadedMemory.memory;
 
-    const writerMessages = injectMemory([...this.history, { role: 'user', content: task }], memory);
+    const writerMessages = injectMemory(
+      messagesForProvider([...this.history, { role: 'user', content: task }], writerReady.target.provider),
+      memory,
+    );
     const writerEstimate = estimateRequest(writerReady.target.provider, writerReady.target.model, writerMessages, 800);
     if (!(await this.confirmMultiCaps([writerReady], [writerEstimate]))) return;
-    if (input.models) {
-      if (!(await this.persist(withDuoModels(this.config, targets.map(formatModelTarget))))) return;
-    }
     const writerAbort = new AbortController();
     this.activeAbort = writerAbort;
     let writerResult: ModelCallResult;
@@ -1790,11 +1946,14 @@ class ChatSession {
     this.out('\n');
 
     const checkerMessages = injectMemory(
-      [{ role: 'user', content: checkerPrompt(task, writerResult.text, writerLabel) }],
+      messagesForProvider([{ role: 'user', content: checkerPrompt(task, writerResult.text, writerLabel) }], checkerReady.target.provider),
       memory,
     );
     const checkerEstimate = estimateRequest(checkerReady.target.provider, checkerReady.target.model, checkerMessages, 800);
-    if (!(await this.confirmMultiCaps([checkerReady], [checkerEstimate]))) return;
+    if (!(await this.confirmMultiCaps([checkerReady], [checkerEstimate], { afterWriter: true }))) return;
+    if (input.models) {
+      if (!(await this.persist(withDuoModels(this.config, targets.map(formatModelTarget))))) return;
+    }
     const checkerAbort = new AbortController();
     this.activeAbort = checkerAbort;
     let checkerResult: ModelCallResult;
@@ -1805,9 +1964,10 @@ class ChatSession {
     }
     if (!checkerResult.ok) {
       if (checkerResult.aborted) {
-        this.out(`${this.style.yellow('Stopped.')} ${this.style.dim('Nothing was added to the conversation.')}\n`);
+        this.out(`${this.style.yellow('Stopped.')} ${this.style.dim('Nothing was added to the conversation. The writer reply was already sent and counted.')}\n`);
       } else {
         this.errorLine(checkerResult.message, checkerResult.hint);
+        this.out(`${this.style.dim('The writer reply was already sent and counted.')}\n`);
       }
       return;
     }
@@ -1861,6 +2021,7 @@ class ChatSession {
       this.errorLine('Add a task for /swarm.', 'For example: /swarm <task>');
       return;
     }
+    if (this.refusePendingImage('swarm')) return;
 
     let targets: ModelTarget[];
     const explicitModels = input.models !== null;
@@ -1938,10 +2099,15 @@ class ChatSession {
         }
       }
     }
-    const memory = await this.loadCommandMemory();
-    const workerMessages = injectMemory([...this.history, { role: 'user', content: task }], memory);
-    const workerEstimates = workersReady.map((ready) =>
-      estimateRequest(ready.target.provider, ready.target.model, workerMessages, 800),
+    const loadedMemory = await this.loadMemoryForRequest();
+    if (!loadedMemory.ok) return;
+    const memory = loadedMemory.memory;
+    const baseWorkerMessages: ChatMessage[] = [...this.history, { role: 'user', content: task }];
+    const workerMessages = workersReady.map((ready) =>
+      injectMemory(messagesForProvider(baseWorkerMessages, ready.target.provider), memory),
+    );
+    const workerEstimates = workersReady.map((ready, index) =>
+      estimateRequest(ready.target.provider, ready.target.model, workerMessages[index]!, 800),
     );
     const placeholderReplies = workersReady.map((ready) => ({ target: ready.target, text: 'x'.repeat(3200) }));
     const mergerEstimateMessages = injectMemory(
@@ -2025,7 +2191,7 @@ class ChatSession {
     let results: ModelCallResult[];
     try {
       results = await this.callModelsInParallel(
-        workersReady.map((ready, index) => ({ ready, messages: workerMessages, estimate: workerEstimates[index]! })),
+        workersReady.map((ready, index) => ({ ready, messages: workerMessages[index]!, estimate: workerEstimates[index]! })),
         abort.signal,
       );
     } finally {
@@ -2063,11 +2229,13 @@ class ChatSession {
       ],
       memory,
     );
+    // Recompute the merger estimate from the real worker replies, not the placeholder.
+    const actualMergerEstimate = estimateRequest(mergerReady.target.provider, mergerReady.target.model, mergerMessages, 800);
     const mergerAbort = new AbortController();
     this.activeAbort = mergerAbort;
     let mergerResult: ModelCallResult;
     try {
-      mergerResult = await this.callModelWithSpinner(mergerReady, mergerMessages, mergerEstimate, mergerAbort.signal);
+      mergerResult = await this.callModelWithSpinner(mergerReady, mergerMessages, actualMergerEstimate, mergerAbort.signal);
     } finally {
       this.activeAbort = null;
     }
@@ -2115,7 +2283,21 @@ class ChatSession {
   }
 
   private async commandModels(arg: string): Promise<void> {
-    const showAll = arg.toLowerCase() === 'all';
+    const rawArg = arg.trim();
+    let showAll = false;
+    let filter = '';
+    if (rawArg) {
+      if (rawArg.toLowerCase() === 'all') {
+        showAll = true;
+      } else if (/^all\s+/i.test(rawArg)) {
+        showAll = true;
+        filter = rawArg.slice(4).trim().toLowerCase();
+      } else {
+        filter = rawArg.toLowerCase();
+      }
+    }
+    const matchesFilter = (model: ModelInfo): boolean =>
+      !filter || model.id.toLowerCase().includes(filter) || (model.label?.toLowerCase().includes(filter) ?? false);
     const id = this.config.provider;
     const meta = PROVIDERS[id];
     const baseUrl = id === 'custom' ? this.config.customBaseUrl : undefined;
@@ -2176,19 +2358,28 @@ class ChatSession {
 
     if (id === 'openrouter') {
       const freeTotal = models.filter((model) => model.free).length;
-      const candidates = (showAll ? [...models] : models.filter((model) => model.free)).sort(
-        (a, b) => Number(Boolean(b.free)) - Number(Boolean(a.free)) || a.id.localeCompare(b.id),
-      );
+      const candidates = (showAll ? [...models] : models.filter((model) => model.free))
+        .filter(matchesFilter)
+        .sort((a, b) => Number(Boolean(b.free)) - Number(Boolean(a.free)) || a.id.localeCompare(b.id));
 
       if (candidates.length === 0) {
+        if (filter) {
+          this.out(`No OpenRouter models match "${filter}".\n`);
+          if (!showAll) this.out(`${this.style.dim(`Try /models all ${filter} to include paid models.`)}\n`);
+          return;
+        }
         this.out('OpenRouter did not list any free chat models right now. Use /models all to see every model.\n');
         return;
       }
 
       const limit = showAll ? 60 : 40;
-      const header = showAll
-        ? `OpenRouter chat models (${models.length} total):`
-        : `OpenRouter free chat models (${freeTotal} free of ${models.length} chat models):`;
+      const header = filter
+        ? showAll
+          ? `OpenRouter chat models matching "${filter}" (${candidates.length}):`
+          : `OpenRouter free chat models matching "${filter}" (${candidates.length}):`
+        : showAll
+          ? `OpenRouter chat models (${models.length} total):`
+          : `OpenRouter free chat models (${freeTotal} free of ${models.length} chat models):`;
       this.out(`${this.style.bold(header)}\n`);
       for (const model of candidates.slice(0, limit)) {
         const tag = model.free ? this.style.green('[free]') : this.style.dim('[paid]');
@@ -2206,9 +2397,17 @@ class ChatSession {
       return;
     }
 
-    const sorted = [...models].sort((a, b) => a.id.localeCompare(b.id));
+    const sorted = [...models].filter(matchesFilter).sort((a, b) => a.id.localeCompare(b.id));
+    if (sorted.length === 0) {
+      this.out(`No ${meta.label} models match "${filter}".\n`);
+      this.out(`${this.style.dim('Try /models to list all models.')}\n`);
+      return;
+    }
     const limit = isLocalProvider(id) ? 100 : 60;
-    this.out(`${this.style.bold(`${meta.label} models (${sorted.length}):`)}\n`);
+    const header = filter
+      ? `${meta.label} models matching "${filter}" (${sorted.length}):`
+      : `${meta.label} models (${sorted.length}):`;
+    this.out(`${this.style.bold(header)}\n`);
     for (const model of sorted.slice(0, limit)) {
       this.out(`  ${model.id}\n`);
     }

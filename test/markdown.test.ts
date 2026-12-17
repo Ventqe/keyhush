@@ -110,6 +110,50 @@ test('plain and screen reader mode render markdown tables without pipes or box d
   assert.ok(out.includes('beta  two'));
 });
 
+test('markdown leaves underscores in words, filenames and spaced asterisks literal', () => {
+  const source = [
+    'foo_bar_baz and snake_case_name and my_file.ts',
+    '2 * 3 * 4 = 24 and a * b',
+    'calc_*.py and src/*.ts',
+    '`foo_bar_baz * x`',
+  ].join('\n');
+
+  const plain = renderMarkdown(source, plainStyle);
+  const plainLines = plain.split('\n');
+  assert.equal(plainLines[0], 'foo_bar_baz and snake_case_name and my_file.ts');
+  assert.equal(plainLines[1], '2 * 3 * 4 = 24 and a * b');
+  assert.equal(plainLines[2], 'calc_*.py and src/*.ts');
+  assert.equal(plainLines[3], 'foo_bar_baz * x');
+  assert.ok(!plain.includes('\x1b['));
+
+  const colored = renderMarkdown(source, colorful);
+  const coloredLines = colored.split('\n');
+  assert.equal(coloredLines[0], 'foo_bar_baz and snake_case_name and my_file.ts');
+  assert.equal(coloredLines[1], '2 * 3 * 4 = 24 and a * b');
+  assert.equal(coloredLines[2], 'calc_*.py and src/*.ts');
+  assert.ok(colored.includes('\x1b[38;5;80mfoo_bar_baz * x\x1b[0m'));
+});
+
+test('markdown still styles real emphasis and bold with underscores and asterisks', () => {
+  const source = 'normal _italic_ and __bold__ and *soft* and **strong** and ***both***';
+  const colored = renderMarkdown(source, colorful);
+  assert.ok(colored.includes('\x1b[3mitalic\x1b[0m'));
+  assert.ok(colored.includes('\x1b[1mbold\x1b[0m'));
+  assert.ok(colored.includes('\x1b[3msoft\x1b[0m'));
+  assert.ok(colored.includes('\x1b[1mstrong\x1b[0m'));
+  assert.ok(colored.includes('both'));
+  assert.ok(!colored.includes('_italic_'));
+  assert.ok(!colored.includes('**strong**'));
+
+  assert.equal(renderMarkdown(source, plainStyle), 'normal italic and bold and soft and strong and both');
+
+  // An opening * before a space or a closing * after a space is not emphasis.
+  assert.equal(renderMarkdown('x * not italic * y', plainStyle), 'x * not italic * y');
+  assert.equal(renderMarkdown('x * not italic * y', colorful), 'x * not italic * y');
+  // Intraword underscores are never emphasis.
+  assert.equal(renderMarkdown('_not_ a_word_here', colorful), '_not_ a_word_here'.replace('_not_', '\x1b[3mnot\x1b[0m'));
+});
+
 test('an unclosed code block flushes as a clean code line', () => {
   const plain = renderMarkdown('```\ncode line', plainStyle);
   assert.equal(plain, '  code line');

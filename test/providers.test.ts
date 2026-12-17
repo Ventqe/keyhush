@@ -336,7 +336,7 @@ test('Anthropic streams only text deltas and sends the documented headers and bo
 
   const body = bodyOf(calls[0]?.init);
   assert.equal(body.model, 'claude-haiku-5-5');
-  assert.equal(body.max_tokens, 4096);
+  assert.equal(body.max_tokens, 16384);
   assert.equal(body.stream, true);
   assert.deepEqual(body.messages, messages);
   assert.ok(!String(calls[0]?.init?.body).includes(raw));
@@ -394,8 +394,8 @@ test('Gemini streams answer text only, keeps the key in a header, and maps roles
   const key = new Secret(raw);
   const { fetchImpl, calls } = mockFetch(() =>
     sseResponse([
-      'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"hidden thoughts","thought":true}]}}]}\n\n',
-      'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Hello"},{"text":" Gemini"}]}}]}\n\n',
+      'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"hidden thoughts","thought":true}]}}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":0,"thoughtsTokenCount":3,"totalTokenCount":8}}\n\n',
+      'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Hello"},{"text":" Gemini"}]},"finishReason":"STOP"}]}\n\n',
     ]),
   );
   const providers = createProviders(fetchImpl);
@@ -718,7 +718,7 @@ test('Gemini sends inline image data and reports usage metadata', async () => {
   const key = new Secret(raw);
   const { fetchImpl, calls } = mockFetch(() =>
     sseResponse([
-      'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"A dog"}]}}],"usageMetadata":{"promptTokenCount":30,"candidatesTokenCount":2,"totalTokenCount":32}}\n\n',
+      'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"A dog"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":30,"candidatesTokenCount":2,"totalTokenCount":32}}\n\n',
     ]),
   );
   const providers = createProviders(fetchImpl);

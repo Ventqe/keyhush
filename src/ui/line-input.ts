@@ -4,6 +4,8 @@ import { plainStyle, type Style } from './style.js';
 /** Line source for the chat loop. Replaceable in tests. */
 export interface LineInput {
   readonly interactive: boolean;
+  /** Apply a new theme/style without replacing the input. */
+  setStyle(style: Style): void;
   next(promptText?: string): Promise<string | null>;
   onInterrupt(handler: () => void): void;
   close(): void;
@@ -19,7 +21,7 @@ export class ReadlineInput implements LineInput {
   readonly interactive: boolean;
   private readonly rl: Interface;
   private readonly output: NodeJS.WriteStream;
-  private readonly style: Style;
+  private style: Style;
   private readonly queue: string[] = [];
   private readonly waiters: Array<(line: string | null) => void> = [];
   private closed = false;
@@ -53,6 +55,10 @@ export class ReadlineInput implements LineInput {
         else this.close();
       });
     }
+  }
+
+  setStyle(style: Style): void {
+    this.style = style;
   }
 
   private readRaw(promptText?: string): Promise<string | null> {

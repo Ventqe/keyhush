@@ -70,6 +70,11 @@ export function createLineInput(
   return new ReadlineInput(input, output, effectiveStyle);
 }
 
+const PASTE_START = '\x1b[200~';
+const PASTE_END = '\x1b[201~';
+const BRACKET_PASTE_ON = '\x1b[?2004h';
+const BRACKET_PASTE_OFF = '\x1b[?2004l';
+
 interface VisualRow {
   text: string;
   start: number;
@@ -85,7 +90,7 @@ export class BoxInput implements LineInput {
   readonly interactive = true;
   private readonly input: NodeJS.ReadStream;
   private readonly output: NodeJS.WriteStream;
-  private readonly style: Style;
+  private style: Style;
   private buffer: string[] = [];
   private cursor = 0;
   private drawnRows = 0;
@@ -95,6 +100,11 @@ export class BoxInput implements LineInput {
   private closed = false;
   private rawEnabled = false;
   private pasteMode = false;
+  private pasteBuffer = '';
+  private bracketedPasteOn = false;
+  private idlePasteMode = false;
+  private idleBuffer: string[] = [];
+  private queuedLines: string[] = [];
   private pending = '';
   private history: string[] = [];
   private historyIndex = -1;
@@ -145,17 +155,35 @@ export class BoxInput implements LineInput {
       }
     }
     this.input.resume?.();
-    this.buffer = [];
-    this.cursor = 0;
+    this.enableBracketedPaste();
     this.historyIndex = -1;
     this.historyDraft = [];
     this.pending = '';
     this.pasteMode = false;
+    this.pasteBuffer = '';
+    this.idlePasteMode = false;
     this.suggestions = [];
+
+    const queued = this.queuedLines.shift();
+    if (queued !== undefined) {
+      this.buffer = [];
+      this.cursor = 0;
+      this.echoSubmitted(queued);
+      return Promise.resolve(queued);
+    }
+
+    this.buffer = [...this.idleBuffer];
+    this.idleBuffer = [];
+    this.cursor = this.buffer.length;
     return new Promise((resolve) => {
       this.waiting = { resolve };
       this.render();
     });
+  }
+
+  setStyle(style: Style): void {
+    this.style = style;
+    if (this.waiting) this.render();
   }
 
   onInterrupt(handler: () => void): void {
@@ -171,6 +199,7 @@ export class BoxInput implements LineInput {
     this.closed = true;
     const hadBox = this.drawnRows > 0;
     if (hadBox) this.clearBox();
+    this.disableBracketedPaste();
     this.input.off('data', this.onData);
     this.input.off('end', this.onEnd);
     this.output.off?.('resize', this.onResize);
@@ -187,44 +216,286 @@ export class BoxInput implements LineInput {
     if (waiter) waiter.resolve(null);
   }
 
+  private enableBracketedPaste(): void {
+    if (this.bracketedPasteOn) return;
+    this.bracketedPasteOn = true;
+    this.output.write(BRACKET_PASTE_ON);
+  }
+
+  private disableBracketedPaste(): void {
+    if (!this.bracketedPasteOn) return;
+    this.bracketedPasteOn = false;
+    this.output.write(BRACKET_PASTE_OFF);
+  }
+
   private processPending(): void {
+    if (!this.waiting) {
+      this.processIdlePending();
+      return;
+    }
     const text = this.pending;
     this.pending = '';
     let index = 0;
+    let changed = false;
+    const finish = (): void => {
+      if (changed && this.waiting) {
+        this.suggestions = [];
+        this.render();
+      }
+      changed = false;
+    };
+    const markChanged = (): void => {
+      this.suggestions = [];
+      changed = true;
+    };
 
     while (index < text.length) {
       if (this.pasteMode) {
-        if (text.startsWith('\x1b[201~', index)) {
+        const rest = text.slice(index);
+        if (rest.startsWith(PASTE_END)) {
+          if (this.flushPasteBuffer()) changed = true;
           this.pasteMode = false;
-          index += 6;
+          index += PASTE_END.length;
           continue;
+        }
+        if (rest.length < PASTE_END.length && PASTE_END.startsWith(rest)) {
+          this.pending = rest;
+          finish();
+          return;
         }
         const ch = text[index] ?? '';
         if (ch === '\r') {
-          if (text[index + 1] === '\n') index++;
-          this.insertNewline();
-        } else if (ch === '\n') {
-          this.insertNewline();
-        } else if (ch >= ' ') {
-          this.insertChar(ch);
+          if (index === text.length - 1) {
+            // Wait for a possible \n from a split CRLF before adding the newline.
+            this.pending = '\r';
+            finish();
+            return;
+          }
+          this.pasteBuffer += '\n';
+          index += text[index + 1] === '\n' ? 2 : 1;
+          continue;
         }
+        if (ch === '\n') {
+          this.pasteBuffer += '\n';
+          index++;
+          continue;
+        }
+        if (ch === '\x1b') {
+          index++;
+          continue;
+        }
+        if (ch >= ' ') this.pasteBuffer += ch;
         index++;
         continue;
       }
 
-      if (text.startsWith('\x1b[200~', index)) {
+      const rest = text.slice(index);
+      if (rest.startsWith(PASTE_START)) {
         this.pasteMode = true;
-        index += 6;
+        index += PASTE_START.length;
         continue;
+      }
+      if (rest.length < PASTE_START.length && PASTE_START.startsWith(rest)) {
+        this.pending = rest;
+        finish();
+        return;
       }
 
       const ch = text[index] ?? '';
 
       if (ch === '\x1b') {
-        const rest = text.slice(index);
         const next = text[index + 1];
         if (next === undefined) {
           // Incomplete escape sequence: wait for the next chunk.
+          this.pending = rest;
+          finish();
+          return;
+        }
+        if (next === '[' || next === 'O') {
+          let end = index + 2;
+          while (end < text.length) {
+            const code = (text[end] ?? '').charCodeAt(0);
+            if (code >= 0x40 && code <= 0x7e) break;
+            end++;
+          }
+          if (end >= text.length) {
+            this.pending = rest;
+            finish();
+            return;
+          }
+          const sequence = text.slice(index, end + 1);
+          if (changed) finish();
+          this.handleSequence(sequence);
+          index = end + 1;
+          continue;
+        }
+        if (next === '\r' || next === '\n') {
+          this.insertText('\n');
+          markChanged();
+          index += 2;
+          continue;
+        }
+        // Alt+key: ignore the pair.
+        index += 2;
+        continue;
+      }
+
+      if (ch === '\x03') {
+        // Ctrl+C: stop the stream or leave the input.
+        this.pending = '';
+        finish();
+        if (this.interruptHandler) this.interruptHandler();
+        else this.close();
+        return;
+      }
+      if (ch === '\x04') {
+        // Ctrl+D on an empty line exits.
+        if (this.buffer.length === 0) {
+          this.close();
+          return;
+        }
+        if (this.cursor < this.buffer.length) {
+          this.buffer.splice(this.cursor, 1);
+          markChanged();
+        }
+        index++;
+        continue;
+      }
+      if (ch === '\r') {
+        let nextIndex = index + 1;
+        if (text[index + 1] === '\n') nextIndex++;
+        if (nextIndex < text.length) {
+          // More text in the same chunk: this is a line break, not a submit.
+          this.insertText('\n');
+          markChanged();
+          index = nextIndex;
+          continue;
+        }
+        if (this.continueWithBackslash()) {
+          markChanged();
+          index++;
+          continue;
+        }
+        this.submit();
+        return;
+      }
+      if (ch === '\n') {
+        this.insertText('\n');
+        markChanged();
+        index++;
+        continue;
+      }
+      if (ch === '\x7f' || ch === '\b') {
+        if (this.cursor > 0) {
+          this.buffer.splice(this.cursor - 1, 1);
+          this.cursor--;
+          markChanged();
+        }
+        index++;
+        continue;
+      }
+      if (ch === '\x01') {
+        if (changed) finish();
+        this.cursor = this.lineStart();
+        this.render();
+        index++;
+        continue;
+      }
+      if (ch === '\x05') {
+        if (changed) finish();
+        this.cursor = this.lineEnd();
+        this.render();
+        index++;
+        continue;
+      }
+      if (ch === '\x0b') {
+        this.buffer.splice(this.cursor, this.lineEnd() - this.cursor);
+        markChanged();
+        index++;
+        continue;
+      }
+      if (ch === '\x15') {
+        const start = this.lineStart();
+        this.buffer.splice(start, this.cursor - start);
+        this.cursor = start;
+        markChanged();
+        index++;
+        continue;
+      }
+      if (ch === '\x17') {
+        this.deleteWord(false);
+        markChanged();
+        index++;
+        continue;
+      }
+      if (ch === '\t') {
+        if (changed) finish();
+        this.handleCompletion();
+        index++;
+        continue;
+      }
+      if (ch < ' ') {
+        index++;
+        continue;
+      }
+
+      // Batch printable text so a large paste renders once, not per character.
+      let end = index;
+      while (end < text.length) {
+        const code = (text[end] ?? '').charCodeAt(0);
+        if (code < 0x20 || code === 0x7f) break;
+        end++;
+      }
+      this.insertText(text.slice(index, end));
+      markChanged();
+      index = end;
+    }
+
+    finish();
+  }
+
+  /** Hidden type-ahead while no prompt is open: no echo, no rendering, no output. */
+  private processIdlePending(): void {
+    const text = this.pending;
+    this.pending = '';
+    let index = 0;
+    const queueIdleLine = (): void => {
+      const line = this.idleBuffer.join('');
+      this.idleBuffer = [];
+      if (line.trim()) this.queuedLines.push(line);
+    };
+
+    while (index < text.length) {
+      if (this.idlePasteMode) {
+        const rest = text.slice(index);
+        if (rest.startsWith(PASTE_END)) {
+          this.idlePasteMode = false;
+          index += PASTE_END.length;
+          continue;
+        }
+        if (rest.length < PASTE_END.length && PASTE_END.startsWith(rest)) {
+          this.pending = rest;
+          return;
+        }
+        index++;
+        continue;
+      }
+
+      const rest = text.slice(index);
+      if (rest.startsWith(PASTE_START)) {
+        this.idlePasteMode = true;
+        index += PASTE_START.length;
+        continue;
+      }
+      if (rest.length < PASTE_START.length && PASTE_START.startsWith(rest)) {
+        this.pending = rest;
+        return;
+      }
+
+      const ch = text[index] ?? '';
+      if (ch === '\x1b') {
+        const next = text[index + 1];
+        if (next === undefined) {
           this.pending = rest;
           return;
         }
@@ -239,98 +510,33 @@ export class BoxInput implements LineInput {
             this.pending = rest;
             return;
           }
-          const sequence = text.slice(index, end + 1);
-          this.handleSequence(sequence);
           index = end + 1;
           continue;
         }
         if (next === '\r' || next === '\n') {
-          this.insertNewline();
+          queueIdleLine();
           index += 2;
           continue;
         }
-        // Alt+key: ignore the pair.
         index += 2;
         continue;
       }
-
       if (ch === '\x03') {
-        // Ctrl+C: stop the stream or leave the input.
+        this.idleBuffer = [];
         this.pending = '';
+        this.idlePasteMode = false;
         if (this.interruptHandler) this.interruptHandler();
         else this.close();
         return;
       }
-      if (ch === '\x04') {
-        // Ctrl+D on an empty line exits.
-        if (this.waiting && this.buffer.length === 0) {
-          this.close();
-          return;
-        }
-        if (this.cursor < this.buffer.length) {
-          this.buffer.splice(this.cursor, 1);
-          this.afterEdit();
-        }
-        index++;
-        continue;
-      }
-      if (ch === '\r') {
-        if (this.continueWithBackslash()) {
-          this.render();
-        } else {
-          this.submit();
-          return;
-        }
-        index++;
-        continue;
-      }
-      if (ch === '\n') {
-        this.insertNewline();
+      if (ch === '\r' || ch === '\n') {
+        if (ch === '\r' && text[index + 1] === '\n') index++;
+        queueIdleLine();
         index++;
         continue;
       }
       if (ch === '\x7f' || ch === '\b') {
-        if (this.cursor > 0) {
-          this.buffer.splice(this.cursor - 1, 1);
-          this.cursor--;
-          this.afterEdit();
-        }
-        index++;
-        continue;
-      }
-      if (ch === '\x01') {
-        this.cursor = this.lineStart();
-        this.render();
-        index++;
-        continue;
-      }
-      if (ch === '\x05') {
-        this.cursor = this.lineEnd();
-        this.render();
-        index++;
-        continue;
-      }
-      if (ch === '\x0b') {
-        this.buffer.splice(this.cursor, this.lineEnd() - this.cursor);
-        this.afterEdit();
-        index++;
-        continue;
-      }
-      if (ch === '\x15') {
-        const start = this.lineStart();
-        this.buffer.splice(start, this.cursor - start);
-        this.cursor = start;
-        this.afterEdit();
-        index++;
-        continue;
-      }
-      if (ch === '\x17') {
-        this.deleteWord();
-        index++;
-        continue;
-      }
-      if (ch === '\t') {
-        this.handleCompletion();
+        this.idleBuffer.pop();
         index++;
         continue;
       }
@@ -338,11 +544,31 @@ export class BoxInput implements LineInput {
         index++;
         continue;
       }
-      // Keep surrogate pairs together.
-      const full = String.fromCodePoint(text.codePointAt(index) ?? 0);
-      this.insertChar(full);
-      index += full.length;
+      let end = index;
+      while (end < text.length) {
+        const code = (text[end] ?? '').charCodeAt(0);
+        if (code < 0x20 || code === 0x7f) break;
+        end++;
+      }
+      this.idleBuffer = this.idleBuffer.concat(Array.from(text.slice(index, end)));
+      index = end;
     }
+  }
+
+  private insertText(text: string): void {
+    if (!text) return;
+    const chars = Array.from(text);
+    this.buffer = this.buffer.slice(0, this.cursor).concat(chars, this.buffer.slice(this.cursor));
+    this.cursor += chars.length;
+  }
+
+  private flushPasteBuffer(): boolean {
+    if (!this.pasteBuffer) return false;
+    const text = this.pasteBuffer;
+    this.pasteBuffer = '';
+    this.insertText(text);
+    this.suggestions = [];
+    return true;
   }
 
   private handleSequence(sequence: string): void {
@@ -405,28 +631,22 @@ export class BoxInput implements LineInput {
     return this.buffer.length;
   }
 
-  private insertChar(ch: string): void {
-    this.buffer.splice(this.cursor, 0, ch);
-    this.cursor++;
-    this.afterEdit();
-  }
-
   private insertNewline(): void {
     this.buffer.splice(this.cursor, 0, '\n');
     this.cursor++;
     this.afterEdit();
   }
 
-  private deleteWord(): void {
+  private deleteWord(render = true): void {
     let end = this.cursor;
     while (end > 0 && (this.buffer[end - 1] === ' ' || this.buffer[end - 1] === '\t')) end--;
     let start = end;
-    while (start > 0 && this.buffer[start - 1] !== ' ' && this.buffer[start - 1] !== '\t' && this.buffer[start - 1] !== '\n') {
+    while (start > 0 && (this.buffer[start - 1] !== ' ' && this.buffer[start - 1] !== '\t' && this.buffer[start - 1] !== '\n')) {
       start--;
     }
     this.buffer.splice(start, end - start);
     this.cursor = start;
-    this.afterEdit();
+    this.afterEdit(render);
   }
 
   private continueWithBackslash(): boolean {
@@ -492,15 +712,12 @@ export class BoxInput implements LineInput {
     this.render();
   }
 
-  private afterEdit(): void {
+  private afterEdit(render = true): void {
     this.suggestions = [];
-    if (this.waiting) this.render();
+    if (render && this.waiting) this.render();
   }
 
-  private submit(): void {
-    const value = this.buffer.join('');
-    if (value.trim()) this.history.push(value);
-    this.clearBox();
+  private echoSubmitted(value: string): void {
     if (value.trim()) {
       const lines = value.split('\n');
       const first = lines[0] ?? '';
@@ -511,6 +728,13 @@ export class BoxInput implements LineInput {
     } else {
       this.output.write('\n');
     }
+  }
+
+  private submit(): void {
+    const value = this.buffer.join('');
+    if (value.trim()) this.history.push(value);
+    this.clearBox();
+    this.echoSubmitted(value);
     this.buffer = [];
     this.cursor = 0;
     this.historyIndex = -1;

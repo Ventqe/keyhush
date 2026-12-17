@@ -18,7 +18,7 @@ import type {
 } from '../src/providers/types.js';
 import { Secret } from '../src/security/secrets.js';
 import type { LineInput } from '../src/ui/line-input.js';
-import { plainStyle } from '../src/ui/style.js';
+import { plainStyle, type Style } from '../src/ui/style.js';
 import { ScriptedInput, fakeGroqKey, fakeOpenAIKey, makeTempDir } from './helpers.js';
 
 type KeyMap = Partial<Record<ProviderId, string>>;
@@ -39,12 +39,18 @@ class InteractiveInput implements LineInput {
 
   constructor(private readonly lines: readonly string[]) {}
 
+  readonly styles: Style[] = [];
+
   next(): Promise<string | null> {
     if (this.closed) return Promise.resolve(null);
     if (this.index >= this.lines.length) return Promise.resolve(null);
     const line = this.lines[this.index] ?? '';
     this.index++;
     return Promise.resolve(line);
+  }
+
+  setStyle(style: Style): void {
+    this.styles.push(style);
   }
 
   onInterrupt(): void {}
@@ -148,7 +154,7 @@ test('/memory reports none, /memory init creates a starter, and /status shows it
   assert.deepEqual(messages[messages.length - 1], { role: 'user', content: 'Hello' });
 
   const statusAfter = result.out.slice(result.out.lastIndexOf('Status'));
-  assert.ok(statusAfter.includes('2 messages (1 turns)'));
+  assert.ok(statusAfter.includes('2 messages (1 turn)'));
   assert.equal(result.err, '');
 });
 
@@ -257,6 +263,7 @@ test('/image refuses Groq with a friendly error and sends nothing', async (t) =>
   assert.ok(result.err.includes('error:'));
   assert.match(result.err, /groq/i);
   assert.match(result.err, /image/i);
+  assert.match(result.err, /\/image off/);
   assert.ok(result.out.includes('No image attached.'));
   assert.equal(result.chats.length, 0);
 });
@@ -468,4 +475,56 @@ test('/clear keeps session spend totals and the cap guard', async () => {
   const costPart = result.out.slice(result.out.lastIndexOf('\nCost'));
   assert.ok(costPart.includes('requests  1'));
   assert.ok(costPart.includes('estimate from the pricing table'));
+});
+
+test('/image off and its aliases remove the pending attachment', async (t) => {
+  const cwd = await makeWorkDir(t);
+  await writeFile(path.join(cwd, 'photo.png'), PNG_BYTES);
+  const result = await run({
+    cwd,
+    keys: { openai: fakeOpenAIKey() },
+    lines: [
+      '/image photo.png',
+      '/image off',
+      '/image',
+      '/image photo.png',
+      '/image clear',
+      '/image',
+      '/image photo.png',
+      '/image remove',
+      '/image',
+      '/exit',
+    ],
+  });
+  assert.equal(result.chats.length, 0);
+  assert.equal((result.out.match(/Attached image removed\./g) ?? []).length, 3);
+  assert.equal((result.out.match(/No image attached\./g) ?? []).length, 3);
+  assert.equal(result.err, '');
+});
+
+test('an earlier image is omitted from history when switching to a provider without vision', async (t) => {
+  const cwd = await makeWorkDir(t);
+  await writeFile(path.join(cwd, 'photo.png'), PNG_BYTES);
+  const result = await run({
+    keys: { openai: fakeOpenAIKey(), groq: fakeGroqKey() },
+    cwd,
+    lines: ['/image photo.png', 'Describe it', '/provider groq', 'What was in the image?', '/exit'],
+    onChat: async (_request, onText, id) => {
+      onText(id === 'openai' ? 'A tiny image.' : 'I cannot see images.');
+    },
+  });
+  assert.equal(result.chats.length, 2);
+  const firstUser = result.chats[0]?.request.messages.at(-1);
+  assert.equal(firstUser?.images?.length, 1);
+  assert.equal(firstUser?.images?.[0]?.name, 'photo.png');
+
+  const groqMessages = result.chats[1]?.request.messages ?? [];
+  const oldUser = groqMessages.find((message) => message.role === 'user' && message.content.includes('Describe it'));
+  assert.ok(oldUser, 'earlier user message should still be in history');
+  assert.equal(oldUser?.images, undefined);
+  assert.match(oldUser?.content ?? '', /\[Image omitted: photo\.png\. Groq does not accept images\.\]/);
+  const latestUser = groqMessages.at(-1);
+  assert.equal(latestUser?.content, 'What was in the image?');
+  assert.equal(latestUser?.images, undefined);
+  assert.equal(result.err, '');
 });

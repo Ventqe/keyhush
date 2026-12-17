@@ -141,6 +141,7 @@ test('image support helpers list vision providers and explain unsupported ones',
   const message = imageNotSupportedError('groq');
   assert.match(message, /Groq does not support images/);
   assert.match(message, /\/provider/);
+  assert.match(message, /\/image off/);
 });
 
 test('formatImageSize prints readable sizes', () => {

@@ -350,6 +350,7 @@ From the shell:
 | `keyhush`, `keyhush chat` | Start chatting. In a terminal with no config, setup starts first |
 | `keyhush --accessible`, `keyhush chat --accessible` | Start chatting in screen reader mode: plain line-by-line output, no spinner animations, no box drawing and no ANSI escapes. Also works with `keyhush serve --accessible` and `keyhush init --accessible`; same as `KEYHUSH_ACCESSIBLE=1` and the saved `/a11y on` setting. See [Accessibility](#accessibility) |
 | `keyhush "<prompt>"` | One-shot: send one prompt, stream the reply to stdout, then exit. Does not start the chat screen |
+| `keyhush -- "<prompt>"` | End-of-options one-shot: send everything after `--` as the prompt, even if it starts with `-` or looks like a command, for example `keyhush -- "-1 + 1"`. Only `--version` and `--help` are special as the first argument |
 | `git diff \| keyhush "review this"` | One-shot with piped stdin: send the piped text plus the prompt |
 | `echo "explain this" \| keyhush` | One-shot with piped stdin only: send the piped text as the prompt |
 | `keyhush init`, `keyhush login` | Guided setup: shows saved keys masked (env and keychain), then provider, hidden key input, model. Add `--skip-scan` (or set `KEYHUSH_SKIP_KEY_SCAN=1`) to skip the saved-key scan |
@@ -366,12 +367,12 @@ Inside chat:
 | `/doctor` | Check keyhush (version, Node.js version, config health) and each configured provider (key present, reachable, model valid). Prints a short pass/fail line per check with a next step when something fails |
 | `/provider [name]` | List providers and their saved state, or switch provider. Conversation history is kept. New cloud providers list models to pick from; LM Studio and llama.cpp pick from the running local server like Ollama |
 | `/model [id]` | Show the current model, or set one for this provider. The model is remembered per provider |
-| `/models [all]` | List models. OpenRouter shows free models by default; `/models all` shows paid ones too. DeepSeek, Mistral, xAI, Together AI and Cerebras list chat models. Ollama, LM Studio and llama.cpp list local models from the running server |
+| `/models [all\|filter]` | List models. OpenRouter shows free models by default; `/models all` shows paid ones too, and `/models <filter>` filters the list. DeepSeek, Mistral, xAI, Together AI and Cerebras list chat models. Ollama, LM Studio and llama.cpp list local models from the running server |
 | `/status` | Show provider, model, theme, screen reader mode, masked key and its source, endpoint, history size, and the loaded memory file (for example `KEYHUSH.md`) |
 | `/theme [name]` | List themes or switch between `hush`, `dark`, `light`, `plain` and `contrast`. `contrast` is a high contrast theme for dark and light terminals (alias `high-contrast`). Saved in your config |
 | `/a11y [on\|off]` | Show screen reader mode status, or turn it on or off. Saved in your config. `--accessible` or `KEYHUSH_ACCESSIBLE=1` also turns it on |
 | `/memory [init]` | Show whether a `KEYHUSH.md` memory file is loaded, or create a starter `KEYHUSH.md` in the current folder |
-| `/image <path>` | Attach a local image (PNG, JPEG, GIF or WebP, up to 5 MB) to the next message for vision models |
+| `/image <path>` | Attach a local image (PNG, JPEG, GIF or WebP, up to 5 MB) to the next message for vision models. Use `/image off` (aliases `clear`, `remove`, `none`) to remove an attached image |
 | `/cost [cap <amount>\|off]` | Show estimated session tokens and cost, or set or clear a spend cap in the provider's currency (plain number, for example `/cost cap 0.50`) |
 | `/compare [question]` | Send one question to two models at once. `/compare a \| b` sets a pair; `/compare a, b :: question` runs an explicit pair; plain `/compare question` uses the remembered pair or the current model plus another ready model |
 | `/duo [task]` | One model writes, a second checks for mistakes and gives a verdict and fixes. `/duo writer \| checker` sets the pair; `/duo writer \| checker :: task` runs an explicit pair |
@@ -450,6 +451,11 @@ keyhush "summarise README.md"
 - Piped stdin and the prompt text go to your configured provider and model as
   one message. Exit code `0` means success, `1` means an error, and `2` means
   there was nothing to send.
+- Piped stdin is capped at 1 MiB (1,048,576 bytes). Larger input stops with a
+  clear error and exit code `1`.
+- Put `--` before a prompt that starts with `-` or looks like a command, for
+  example `keyhush -- "-1 + 1"` or `keyhush -- logout`. Everything after `--`
+  is sent as the prompt.
 - It uses the same config, provider, model and key storage as chat. If there is
   no config or no key, it stops with a clear message that tells you to run
   `keyhush init`.
@@ -475,6 +481,8 @@ pipe mode. Use it for project notes, rules and style hints, like `CLAUDE.md`.
 - Keep it small, plain markdown and short. The whole file is sent to the chosen
   provider with your messages, so do not put secrets, keys or private data in it.
 - Files are capped at 16 KB. A larger file is cut off and keyhush says so.
+- Only regular files are used. A symlink named `KEYHUSH.md` is ignored and
+  never read, so a repository cannot point keyhush at a file outside the project.
 - Prompt injection is still possible in a memory file. Treat it as part of your
   own notes, and check what you put in it.
 
@@ -491,11 +499,15 @@ can see images.
   images in keyhush
   yet and gives a friendly error before you attach one.
 - keyhush shows the file name and size and tells you it is attached. Send your
-  next message to include it. `/clear` removes the attached image as well as the
-  conversation history.
+  next message to include it. `/image off` (also `/image clear`, `/image remove` or `/image none`) removes
+  an attached image without clearing the chat, and `/clear` removes the
+  attached image as well as the conversation history.
 - The image is read from your PC and sent only to the provider you selected with
   that message. keyhush does not upload it anywhere else and does not write a
   copy into the config folder.
+- Earlier images in the conversation are sent only to providers that support
+  vision. If you switch to a provider without vision, keyhush replaces each old
+  image with a short text marker instead of sending it.
 - Model support varies. If a model cannot read images, the provider returns an
   error and keyhush shows a plain message.
 
@@ -520,9 +532,14 @@ Prices are rough estimates, not live billing.
   estimates them from text length and labels them as estimates.
 - When a model is not in the price table, keyhush says the cost is unknown
   instead of guessing. Free OpenRouter `:free` models and local models (Ollama,
-  LM Studio, llama.cpp) show as free (0 cost). The table now includes common
-  DeepSeek, Mistral, xAI, Together AI and Cerebras models checked on 2026-12-17;
-  other models from those providers say pricing is unknown.
+  LM Studio, llama.cpp) show as free (0 cost). Prices were checked against
+  official provider pages on 2026-12-17. The table includes common DeepSeek,
+  Mistral, xAI, Together AI and Cerebras models; other models from those
+  providers say pricing is unknown.
+- Prompt-length tiers apply to OpenAI `gpt-6-luna` (higher rates above 272K
+  input tokens) and Anthropic `claude-haiku-5-5` (higher rates above 100K input
+  tokens). The higher rate applies to all tokens in that request. Nonexistent
+  `gpt-6`, `gpt-6-mini` and `gemini-3.5-pro` rows were removed.
 - A cap is a guard rail, not a bill. Providers may change prices, cache tokens
   or charge for extras. Check your provider dashboard for real costs.
 
@@ -700,35 +717,35 @@ documentation checked on **2026-12-17**. Providers change models, prices and
 limits often. Use `/models` to see what your key can access today, and read the
 linked docs before you rely on a free tier.
 
-| Provider | Key and plan | Default model | Standard env var | Official docs |
-| --- | --- | --- | --- | --- |
-| OpenAI | Key required. Paid API. No free tier verified. | `gpt-6-luna` | `OPENAI_API_KEY` | [Models](https://developers.openai.com/api/docs/models) |
-| Anthropic | Key required. Paid API. No free tier. | `claude-haiku-5-5` | `ANTHROPIC_API_KEY` | [Claude models](https://platform.claude.com/docs/en/models/haiku-5-5/overview) |
-| Google Gemini | Key required. Free tier available. On the free tier, content may be used to improve Google products. | `gemini-3.5-flash-lite` | `GEMINI_API_KEY` | [Text generation](https://ai.google.dev/gemini-api/docs/text-generation?generate-content=true) |
-| Groq | Key required. Free plan with rate limits. | `openai/gpt-oss-120b` | `GROQ_API_KEY` | [Models](https://console.groq.com/docs/models) |
-| OpenRouter | Key required. Free models available, with rate limits. | `openrouter/free` | `OPENROUTER_API_KEY` | [Models API](https://openrouter.ai/docs/api_reference/models) |
-| DeepSeek | Key required. Paid API. No free tier verified. | `deepseek-flash` | `DEEPSEEK_API_KEY` | [Models and pricing](https://api-docs.deepseek.com/quick_start/pricing) |
-| Mistral | Key required. Paid API. No free tier verified. | `mistral-small-latest` | `MISTRAL_API_KEY` | [Pricing](https://docs.mistral.ai/inference/pricing) |
-| xAI (Grok) | Key required. Paid API. No free tier verified. | `grok-4.7` | `XAI_API_KEY` | [Models](https://docs.x.ai/developers/models) |
-| Together AI | Key required. Paid API. One free model listed (`Prism-ML/Ternary-Bonsai-27B`); account activation needed. | `MiniMaxAI/MiniMax-M3.1-Flash` | `TOGETHER_API_KEY` | [Available models](https://docs.together.ai/docs/serverless/models) |
-| Cerebras | Key required. Paid API. New accounts get $5 trial credits (payment method needed, expires after 30 days). | `qwen-3.8-27b` | `CEREBRAS_API_KEY` | [Model catalog](https://inference-docs.cerebras.ai/models/overview) |
-| Perplexity | Key required. Paid API (credits). No free tier verified. Uses the Orchestrator API; older Sonar chat completions ended 2026-09-27. | `perplexity/sonar` | `PERPLEXITY_API_KEY` | [Orchestrator quickstart](https://docs.perplexity.ai/docs/orchestrator/quickstart) |
-| Cohere | Key required. Free trial key available (rate-limited). Command A+ paid per-token price is not published; production needs contact sales. | `command-a-plus-05-2026` | `COHERE_API_KEY` | [v2 Chat streaming](https://docs.cohere.com/v2/reference/chat-stream) |
-| Fireworks AI | Key required. Paid API. No free tier verified. | `accounts/fireworks/models/glm-5p3-flash` | `FIREWORKS_API_KEY` | [OpenAI compatibility](https://docs.fireworks.ai/tools-sdks/openai-compatibility) |
-| DeepInfra | Key required. Paid API. No free tier verified. | `deepseek-ai/DeepSeek-V4-Flash-0731` | `DEEPINFRA_API_KEY` | [Chat overview](https://docs.deepinfra.com/chat/overview) |
-| Novita AI | Key required. Paid API with account credits. Some models may need account verification. | `deepseek/deepseek-v4.1-flash` | `NOVITA_API_KEY` | [API overview](https://docs.novita.ai/api-reference/api-reference-overview) |
-| Hyperbolic | Key required. Paid API. Personal accounts need the one-time Pro deposit ($5). | `glm-5.3-flash` | `HYPERBOLIC_API_KEY` | [Inference overview](https://www.hyperbolic.ai/docs/inference/overview) |
-| SambaNova | Key required. Free tier with daily limits; paid developer tier for higher limits. | `MiniMax-M3.1-Flash` | `SAMBANOVA_API_KEY` | [Quickstart](https://docs.sambanova.ai/cloud/docs/get-started/quickstart) |
-| NVIDIA NIM | Key required. Free hosted prototyping with rate limits; production use needs NVIDIA AI Enterprise. No published per-token price. | `nvidia/nemotron-3-ultra-550b-a55b` | `NVIDIA_API_KEY` | [LLM APIs](https://docs.api.nvidia.com/nim/reference/llm-apis) |
-| Alibaba Qwen (DashScope) | Key required. Paid API (Model Studio international, Singapore shared domain). | `qwen4-max` | `DASHSCOPE_API_KEY` | [OpenAI compatibility](https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope) |
-| Z.ai (GLM) | Key required. Paid API (Standard API key). | `glm-5.4` | `ZAI_API_KEY` | [API introduction](https://docs.z.ai/api-reference/introduction) |
-| Moonshot AI (Kimi) | Key required. Paid API; a minimum recharge is needed for international accounts. | `kimi-k3.1-pro` | `MOONSHOT_API_KEY` | [Chat API](https://platform.moonshot.ai/docs/api/chat) |
-| MiniMax | Key required. Paid API (pay-as-you-go balance). | `MiniMax-M4` | `MINIMAX_API_KEY` | [OpenAI SDK](https://platform.minimax.io/docs/api-reference/text-openai-api) |
-| SiliconFlow | Key required. Paid API (international console and key). | `deepseek-ai/DeepSeek-V4-Flash` | `SILICONFLOW_API_KEY` | [Chat completions](https://docs.siliconflow.com/en/api-reference/chat-completions/chat-completions) |
-| Ollama (local) | No key. Runs on your computer at `http://localhost:11434`. | A model you pulled, for example `gemma4` | none | [Ollama API](https://docs.ollama.com/api/chat) |
-| LM Studio (local) | No key. Runs on your computer at `http://localhost:1234/v1`. | A model loaded in LM Studio | none | [OpenAI compatibility](https://lmstudio.ai/docs/developer/openai-compat) |
-| llama.cpp (local) | No key. Runs on your computer at `http://localhost:8080/v1` by default. | A model served by llama-server | none | [Server README](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) |
-| Custom endpoint | Key optional. Any OpenAI-compatible endpoint. HTTPS only, except HTTP on loopback. | Any model the endpoint lists or you type | `KEYHUSH_CUSTOM_API_KEY` | [Custom endpoints](#custom-endpoints) |
+| Provider | Key and plan | Default model | Standard env var | Get a key | Official docs |
+| --- | --- | --- | --- | --- | --- |
+| OpenAI | Key required. Paid API. No free tier verified. | `gpt-6-luna` | `OPENAI_API_KEY` | [API keys](https://platform.openai.com/api-keys) | [Models](https://developers.openai.com/api/docs/models) |
+| Anthropic | Key required. Paid API. No free tier. | `claude-haiku-5-5` | `ANTHROPIC_API_KEY` | [Console](https://platform.claude.com/) | [Claude models](https://platform.claude.com/docs/en/models/haiku-5-5/overview) |
+| Google Gemini | Key required. Free tier available. On the free tier, content may be used to improve Google products. | `gemini-3.5-flash-lite` | `GEMINI_API_KEY` | [AI Studio keys](https://aistudio.google.com/api-keys) | [Text generation](https://ai.google.dev/gemini-api/docs/text-generation?generate-content=true) |
+| Groq | Key required. Free plan with rate limits. | `openai/gpt-oss-120b` | `GROQ_API_KEY` | [Groq keys](https://console.groq.com/keys) | [Models](https://console.groq.com/docs/models) |
+| OpenRouter | Key required. Free models available, with rate limits. | `openrouter/free` | `OPENROUTER_API_KEY` | [OpenRouter keys](https://openrouter.ai/settings/keys) | [Models API](https://openrouter.ai/docs/api_reference/models) |
+| DeepSeek | Key required. Paid API. No free tier verified. | `deepseek-flash` | `DEEPSEEK_API_KEY` | [DeepSeek keys](https://platform.deepseek.com/api_keys) | [Models and pricing](https://api-docs.deepseek.com/quick_start/pricing) |
+| Mistral | Key required. Paid API. No free tier verified. | `mistral-small-latest` | `MISTRAL_API_KEY` | [Mistral keys](https://console.mistral.ai/api-keys/) | [Pricing](https://docs.mistral.ai/inference/pricing) |
+| xAI (Grok) | Key required. Paid API. No free tier verified. | `grok-4.7` | `XAI_API_KEY` | [xAI console](https://console.x.ai/) | [Models](https://docs.x.ai/developers/models) |
+| Together AI | Key required. Paid API. One free model listed (`Prism-ML/Ternary-Bonsai-27B`); account activation needed. | `MiniMaxAI/MiniMax-M3.1-Flash` | `TOGETHER_API_KEY` | [Together keys](https://api.together.ai/settings/api-keys) | [Available models](https://docs.together.ai/docs/serverless/models) |
+| Cerebras | Key required. Paid API. New accounts get $5 trial credits (payment method needed, expires after 30 days). | `qwen-3.8-27b` | `CEREBRAS_API_KEY` | [Cerebras console](https://cloud.cerebras.ai/) | [Model catalog](https://inference-docs.cerebras.ai/models/overview) |
+| Perplexity | Key required. Paid API (credits). No free tier verified. Uses the Orchestrator API; older Sonar chat completions ended 2026-09-27. | `perplexity/sonar` | `PERPLEXITY_API_KEY` | [Perplexity console](https://console.perplexity.ai/) | [Orchestrator quickstart](https://docs.perplexity.ai/docs/orchestrator/quickstart) |
+| Cohere | Key required. Free trial key available (rate-limited). Command A+ paid per-token price is not published; production needs contact sales. | `command-a-plus-05-2026` | `COHERE_API_KEY` | [Cohere keys](https://dashboard.cohere.com/api-keys) | [v2 Chat streaming](https://docs.cohere.com/v2/reference/chat-stream) |
+| Fireworks AI | Key required. Paid API. No free tier verified. | `accounts/fireworks/models/glm-5p3-flash` | `FIREWORKS_API_KEY` | [Fireworks keys](https://app.fireworks.ai/settings/users/api-keys) | [OpenAI compatibility](https://docs.fireworks.ai/tools-sdks/openai-compatibility) |
+| DeepInfra | Key required. Paid API. No free tier verified. | `deepseek-ai/DeepSeek-V4-Flash-0731` | `DEEPINFRA_API_KEY` | [DeepInfra keys](https://deepinfra.com/dash/api_keys) | [Chat overview](https://docs.deepinfra.com/chat/overview) |
+| Novita AI | Key required. Paid API with account credits. Some models may need account verification. | `deepseek/deepseek-v4.1-flash` | `NOVITA_API_KEY` | [Novita keys](https://novita.ai/settings/key-management) | [API overview](https://docs.novita.ai/api-reference/api-reference-overview) |
+| Hyperbolic | Key required. Paid API. Personal accounts need the one-time Pro deposit ($5). | `glm-5.3-flash` | `HYPERBOLIC_API_KEY` | [Hyperbolic keys](https://www.hyperbolic.ai/) | [Inference overview](https://www.hyperbolic.ai/docs/inference/overview) |
+| SambaNova | Key required. Free tier with daily limits; paid developer tier for higher limits. | `MiniMax-M3.1-Flash` | `SAMBANOVA_API_KEY` | [SambaNova keys](https://cloud.sambanova.ai/apis) | [Quickstart](https://docs.sambanova.ai/cloud/docs/get-started/quickstart) |
+| NVIDIA NIM | Key required. Free hosted prototyping with rate limits; production use needs NVIDIA AI Enterprise. No published per-token price. | `nvidia/nemotron-3-ultra-550b-a55b` | `NVIDIA_API_KEY` | [NVIDIA keys](https://build.nvidia.com/settings/api-keys) | [LLM APIs](https://docs.api.nvidia.com/nim/reference/llm-apis) |
+| Alibaba Qwen (DashScope) | Key required. Paid API (Model Studio international, Singapore shared domain). | `qwen4-max` | `DASHSCOPE_API_KEY` | [Model Studio keys](https://modelstudio.console.alibabacloud.com/ap-southeast-1/settings/api-key) | [OpenAI compatibility](https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope) |
+| Z.ai (GLM) | Key required. Paid API (Standard API key). | `glm-5.4` | `ZAI_API_KEY` | [Z.ai keys](https://z.ai/manage-apikey/apikey-list) | [API introduction](https://docs.z.ai/api-reference/introduction) |
+| Moonshot AI (Kimi) | Key required. Paid API; a minimum recharge is needed for international accounts. | `kimi-k3.1-pro` | `MOONSHOT_API_KEY` | [Moonshot keys](https://platform.moonshot.ai/console/api-keys) | [Chat API](https://platform.moonshot.ai/docs/api/chat) |
+| MiniMax | Key required. Paid API (pay-as-you-go balance). | `MiniMax-M4` | `MINIMAX_API_KEY` | [MiniMax keys](https://platform.minimax.io/) | [OpenAI SDK](https://platform.minimax.io/docs/api-reference/text-openai-api) |
+| SiliconFlow | Key required. Paid API (international console and key). | `deepseek-ai/DeepSeek-V4-Flash` | `SILICONFLOW_API_KEY` | [SiliconFlow keys](https://cloud.siliconflow.com/account/ak) | [Chat completions](https://docs.siliconflow.com/en/api-reference/chat-completions/chat-completions) |
+| Ollama (local) | No key. Runs on your computer at `http://localhost:11434`. | A model you pulled, for example `gemma4` | none | No key needed | [Ollama API](https://docs.ollama.com/api/chat) |
+| LM Studio (local) | No key. Runs on your computer at `http://localhost:1234/v1`. | A model loaded in LM Studio | none | No key needed | [OpenAI compatibility](https://lmstudio.ai/docs/developer/openai-compat) |
+| llama.cpp (local) | No key. Runs on your computer at `http://localhost:8080/v1` by default. | A model served by llama-server | none | No key needed | [Server README](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) |
+| Custom endpoint | Key optional. Any OpenAI-compatible endpoint. HTTPS only, except HTTP on loopback. | Any model the endpoint lists or you type | `KEYHUSH_CUSTOM_API_KEY` | Depends on the endpoint | [Custom endpoints](#custom-endpoints) |
 
 GitHub Models is not included. GitHub fully retired the Models playground,
 model catalog, inference API and BYOK on 2026-07-30
@@ -821,7 +838,8 @@ Choose **Custom endpoint** in `keyhush init` and enter a base URL such as
   `127.0.0.1` and `[::1]`.
 - A URL with a username, password, `?query` or `#fragment` is rejected.
 - keyhush calls `<base>/chat/completions` with `stream: true` and lists models
-  from `<base>/models`.
+  from `<base>/models`. A trailing `/chat/completions` or `/models` on the base
+  URL is stripped automatically.
 - The key is optional. If you provide one, keyhush sends it as
   `Authorization: Bearer <key>` only to that base URL. If you skip the key, no
   `Authorization` header is sent.

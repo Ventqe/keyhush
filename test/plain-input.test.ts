@@ -141,6 +141,37 @@ test('PlainInput Ctrl+C calls the interrupt handler without closing, and closes 
   plain.close();
 });
 
+test('PlainInput queues complete lines typed while no prompt is waiting without echoing', async () => {
+  const { input, output, plain } = makePlain({ prompt: '> ' });
+  let interrupts = 0;
+  plain.onInterrupt(() => {
+    interrupts++;
+  });
+
+  // No next() is pending, as happens while a reply is streaming.
+  input.write('first queued\r');
+  input.write('seconx\x7fd\r');
+  input.write('dropped\x03');
+  assert.equal(interrupts, 1);
+  assert.equal(output.text(), '', 'typing during a reply must not echo or draw');
+
+  const first = plain.next('> ');
+  assert.equal(await first, 'first queued');
+  const second = plain.next('> ');
+  assert.equal(await second, 'second');
+
+  // Normal input still works after the queue is empty.
+  const third = plain.next('> ');
+  input.write('live\r');
+  assert.equal(await third, 'live');
+  assert.ok(output.text().includes('> live\n'));
+  assert.ok(!output.text().includes('first queued'));
+  assert.ok(!output.text().includes('second'));
+  assert.ok(!output.text().includes('dropped'));
+  assert.ok(!output.text().includes('\x1b'));
+  plain.close();
+});
+
 test('PlainInput Ctrl+D exits on an empty line and is ignored when text is present', async () => {
   const { input, plain } = makePlain({ prompt: '> ' });
   const pending = plain.next();

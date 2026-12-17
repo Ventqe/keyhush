@@ -537,7 +537,9 @@ export function validateCustomBaseUrl(input: string): BaseUrlResult {
     return { ok: false, error: 'Remove the ?query and #fragment from the base URL.' };
   }
 
-  const path = url.pathname.replace(/\/+$/, '');
+  let path = url.pathname.replace(/\/+$/, '');
+  // Accept base URLs pasted with the endpoint path already attached.
+  path = path.replace(/\/(?:chat\/completions|models)$/i, '');
   return { ok: true, url: `${url.origin}${path}` };
 }
 

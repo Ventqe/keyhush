@@ -5,8 +5,23 @@ import type { ProviderId } from '../providers/types.js';
  * tokens. These are estimates only and change often: edit this file when a
  * provider changes its prices, or add a row for a model you use.
  * keyhush always labels cost output as an estimate.
+ *
+ * Default paid model prices were checked against the official provider
+ * pricing pages on 2026-12-17 (see PRICING_CHECKED_DATE and
+ * test/pricing.test.ts). Prompt-length tiers apply the higher rate to all
+ * tokens in the request when the prompt exceeds the threshold.
  */
 export type Currency = 'USD' | 'GBP';
+
+export const PRICING_CHECKED_DATE = '2026-12-17';
+
+export interface PriceTier {
+  /** The higher price applies when the prompt has MORE tokens than this. */
+  abovePromptTokens: number;
+  inputPerMillion: number;
+  outputPerMillion: number;
+  note?: string;
+}
 
 export interface PriceEntry {
   provider: ProviderId;
@@ -15,27 +30,58 @@ export interface PriceEntry {
   outputPerMillion: number;
   currency: Currency;
   note?: string;
+  /** Prompt-length tiers, checked in order of `abovePromptTokens`. */
+  tiers?: readonly PriceTier[];
 }
 
 export const PRICING_TABLE: readonly PriceEntry[] = [
-  // OpenAI
-  { provider: 'openai', model: 'gpt-6-luna', inputPerMillion: 0.2, outputPerMillion: 0.8, currency: 'USD' },
-  { provider: 'openai', model: 'gpt-6', inputPerMillion: 1.25, outputPerMillion: 10, currency: 'USD' },
-  { provider: 'openai', model: 'gpt-6-mini', inputPerMillion: 0.25, outputPerMillion: 2, currency: 'USD' },
+  // OpenAI — checked 2026-12-17. gpt-6-luna is $0.10/$0.50 up to 272K
+  // prompt tokens, then $0.20/$0.75 applies to the whole request.
+  // gpt-6 and gpt-6-mini are not current model IDs and have no rows.
+  {
+    provider: 'openai',
+    model: 'gpt-6-luna',
+    inputPerMillion: 0.1,
+    outputPerMillion: 0.5,
+    currency: 'USD',
+    tiers: [
+      {
+        abovePromptTokens: 272_000,
+        inputPerMillion: 0.2,
+        outputPerMillion: 0.75,
+        note: 'Long prompt rate over 272K tokens',
+      },
+    ],
+  },
 
-  // Anthropic
-  { provider: 'anthropic', model: 'claude-haiku-5-5', inputPerMillion: 1, outputPerMillion: 5, currency: 'USD' },
-  { provider: 'anthropic', model: 'claude-sonnet-5-5', inputPerMillion: 3, outputPerMillion: 15, currency: 'USD' },
-  { provider: 'anthropic', model: 'claude-opus-5-5', inputPerMillion: 15, outputPerMillion: 75, currency: 'USD' },
+  // Anthropic — checked 2026-12-17. Haiku 5.5 is $0.10/$0.50 up to 100K
+  // prompt tokens, then $0.50/$2.50 applies to the whole request.
+  // Sonnet 5.5 and Opus 5.5 have flat prices up to 1M context.
+  {
+    provider: 'anthropic',
+    model: 'claude-haiku-5-5',
+    inputPerMillion: 0.1,
+    outputPerMillion: 0.5,
+    currency: 'USD',
+    tiers: [
+      {
+        abovePromptTokens: 100_000,
+        inputPerMillion: 0.5,
+        outputPerMillion: 2.5,
+        note: 'Long prompt rate over 100K tokens',
+      },
+    ],
+  },
+  { provider: 'anthropic', model: 'claude-sonnet-5-5', inputPerMillion: 2, outputPerMillion: 10, currency: 'USD' },
+  { provider: 'anthropic', model: 'claude-opus-5-5', inputPerMillion: 4, outputPerMillion: 20, currency: 'USD' },
 
-  // Google Gemini
-  { provider: 'gemini', model: 'gemini-3.5-flash-lite', inputPerMillion: 0.1, outputPerMillion: 0.4, currency: 'USD' },
-  { provider: 'gemini', model: 'gemini-3.5-flash', inputPerMillion: 0.3, outputPerMillion: 2.5, currency: 'USD' },
-  { provider: 'gemini', model: 'gemini-3.5-pro', inputPerMillion: 1.25, outputPerMillion: 10, currency: 'USD' },
+  // Google Gemini — checked 2026-12-17. gemini-3.5-pro is not released and
+  // gemini-3.5-flash is no longer in the current Gemini API catalog.
+  { provider: 'gemini', model: 'gemini-3.5-flash-lite', inputPerMillion: 0.3, outputPerMillion: 2.5, currency: 'USD' },
 
-  // Groq
-  { provider: 'groq', model: 'openai/gpt-oss-120b', inputPerMillion: 0.15, outputPerMillion: 0.75, currency: 'USD' },
-  { provider: 'groq', model: 'openai/gpt-oss-20b', inputPerMillion: 0.1, outputPerMillion: 0.5, currency: 'USD' },
+  // Groq — checked 2026-12-17. Flat prices across the 131K context.
+  { provider: 'groq', model: 'openai/gpt-oss-120b', inputPerMillion: 0.33, outputPerMillion: 0.71, currency: 'USD' },
+  { provider: 'groq', model: 'openai/gpt-oss-20b', inputPerMillion: 0.17, outputPerMillion: 0.36, currency: 'USD' },
 
   // OpenRouter free router. Models ending in ":free" are handled as free too.
   { provider: 'openrouter', model: 'openrouter/free', inputPerMillion: 0, outputPerMillion: 0, currency: 'USD', note: 'Free router' },
@@ -125,7 +171,7 @@ export const PRICING_TABLE: readonly PriceEntry[] = [
   { provider: 'siliconflow', model: 'deepseek-ai/DeepSeek-V4.1-Flash', inputPerMillion: 0.15, outputPerMillion: 0.6, currency: 'USD' },
 
   // Add your own rows here. Prices are per 1 million tokens. Example GBP row:
-  // { provider: 'openai', model: 'gpt-6', inputPerMillion: 1.0, outputPerMillion: 8.0, currency: 'GBP' },
+  // { provider: 'openai', model: 'gpt-6-luna', inputPerMillion: 1.0, outputPerMillion: 8.0, currency: 'GBP' },
 ];
 
 /**
@@ -161,8 +207,10 @@ function unknownPrice(provider: ProviderId, note: string): PriceLookup {
 /**
  * Find a rough price for a model. Unknown models return known:false so callers
  * can say plainly that the cost is not known instead of guessing.
+ * When `promptTokens` is given, prompt-length tiers select the rate for that
+ * prompt size; callers that omit it get the short-prompt rate and its note.
  */
-export function lookupPrice(provider: ProviderId, model: string): PriceLookup {
+export function lookupPrice(provider: ProviderId, model: string, promptTokens?: number): PriceLookup {
   const id = model.trim();
 
   if (provider === 'ollama' || provider === 'lmstudio' || provider === 'llamacpp') {
@@ -198,13 +246,29 @@ export function lookupPrice(provider: ProviderId, model: string): PriceLookup {
     return unknownPrice(provider, 'No price in the table for this model');
   }
 
+  let inputPerMillion = entry.inputPerMillion;
+  let outputPerMillion = entry.outputPerMillion;
+  let note = entry.note;
+  if (promptTokens !== undefined && Number.isFinite(promptTokens) && entry.tiers && entry.tiers.length > 0) {
+    const tokens = Math.max(0, promptTokens);
+    let selected: PriceTier | undefined;
+    for (const tier of entry.tiers) {
+      if (tokens > tier.abovePromptTokens) selected = tier;
+    }
+    if (selected) {
+      inputPerMillion = selected.inputPerMillion;
+      outputPerMillion = selected.outputPerMillion;
+      note = selected.note ?? `Long prompt rate over ${selected.abovePromptTokens} tokens`;
+    }
+  }
+
   return {
     known: true,
-    inputPerMillion: entry.inputPerMillion,
-    outputPerMillion: entry.outputPerMillion,
+    inputPerMillion,
+    outputPerMillion,
     currency: entry.currency,
-    isFree: entry.inputPerMillion === 0 && entry.outputPerMillion === 0,
+    isFree: inputPerMillion === 0 && outputPerMillion === 0,
     local: false,
-    ...(entry.note ? { note: entry.note } : {}),
+    ...(note ? { note } : {}),
   };
 }

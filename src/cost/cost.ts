@@ -43,7 +43,8 @@ export function estimateCost(
   promptTokens: number,
   completionTokens: number,
 ): CostEstimate {
-  const price = lookupPrice(provider, model);
+  // Prompt length chooses the price tier, so pass promptTokens here.
+  const price = lookupPrice(provider, model, promptTokens);
   const base = {
     currency: price.currency,
     inputTokens: promptTokens,
@@ -143,8 +144,14 @@ export class SessionCostTracker {
     freeRequests: 0,
     anyEstimatedUsage: false,
   };
+  private costByProvider = new Map<ProviderId, Partial<Record<Currency, number>>>();
 
-  record(usage: TokenUsage, estimate: CostEstimate): void {
+  /**
+   * Record one call. Currency totals cover the whole session; when `provider`
+   * is given, the cost is also stored per provider so spend caps apply to the
+   * provider that will take the next request.
+   */
+  record(usage: TokenUsage, estimate: CostEstimate, provider?: ProviderId): void {
     this.totals.requests += 1;
     this.totals.promptTokens += Math.max(0, usage.promptTokens);
     this.totals.completionTokens += Math.max(0, usage.completionTokens);
@@ -154,6 +161,11 @@ export class SessionCostTracker {
     if (estimate.known && estimate.amount !== undefined) {
       const currency = estimate.currency;
       this.totals.costByCurrency[currency] = (this.totals.costByCurrency[currency] ?? 0) + estimate.amount;
+      if (provider) {
+        const existing = this.costByProvider.get(provider) ?? {};
+        existing[currency] = (existing[currency] ?? 0) + estimate.amount;
+        this.costByProvider.set(provider, existing);
+      }
     } else {
       this.totals.unknownCostRequests += 1;
     }
@@ -166,8 +178,14 @@ export class SessionCostTracker {
     };
   }
 
+  /** Total session spend in a currency across all providers (overview only). */
   spentIn(currency: Currency): number {
     return this.totals.costByCurrency[currency] ?? 0;
+  }
+
+  /** Session spend for one provider in a currency. Use this for spend caps. */
+  spentFor(provider: ProviderId, currency: Currency): number {
+    return this.costByProvider.get(provider)?.[currency] ?? 0;
   }
 
   reset(): void {
@@ -181,5 +199,6 @@ export class SessionCostTracker {
       freeRequests: 0,
       anyEstimatedUsage: false,
     };
+    this.costByProvider = new Map();
   }
 }

@@ -40,6 +40,11 @@ test('parseModelTarget handles qualified targets, aliases, colons in model IDs a
   });
   assert.deepEqual(parseModelTarget('modelA', 'groq'), { provider: 'groq', model: 'modelA' });
   assert.deepEqual(parseModelTarget('qwen3:8b', 'ollama'), { provider: 'ollama', model: 'qwen3:8b' });
+  assert.deepEqual(parseModelTarget('"gpt-6-luna"', 'openai'), { provider: 'openai', model: 'gpt-6-luna' });
+  assert.deepEqual(parseModelTarget("groq:'openai/gpt-oss-120b'", 'openai'), {
+    provider: 'groq',
+    model: 'openai/gpt-oss-120b',
+  });
   assert.equal(formatModelTarget({ provider: 'groq', model: 'openai/gpt-oss-120b' }), 'groq:openai/gpt-oss-120b');
 });
 
@@ -47,6 +52,9 @@ test('parseModelTarget rejects empty, missing model IDs, control characters and 
   assert.throws(() => parseModelTarget('   ', 'openai'), KeyhushError);
   assert.throws(() => parseModelTarget('groq:   ', 'openai'), /missing after groq/i);
   assert.throws(() => parseModelTarget('model\nother', 'openai'), KeyhushError);
+  assert.throws(() => parseModelTarget('gpt 6', 'openai'), /spaces/i);
+  assert.throws(() => parseModelTarget('"gpt 6"', 'openai'), /spaces/i);
+  assert.throws(() => parseModelTarget('groq:bad model', 'openai'), /spaces/i);
   assert.throws(() => parseModelTarget('a'.repeat(301), 'openai'), /too long/i);
 });
 
@@ -109,6 +117,9 @@ test('parseCompareInput covers show, sets, explicit runs and simple questions', 
   });
   assert.throws(() => parseCompareInput('a | b | c', 'openai'), /exactly 2/);
   assert.throws(() => parseCompareInput('groq:a, openrouter:b, ollama:c', 'openai'), /exactly 2/);
+  assert.throws(() => parseCompareInput('groq:a | groq:a', 'openai'), /two different models/i);
+  assert.throws(() => parseCompareInput('groq:a, groq:a :: explain this', 'openai'), /two different models/i);
+  assert.throws(() => parseCompareInput('modelA | modelA', 'groq'), /two different models/i);
   assert.throws(() => parseCompareInput(':: question', 'openai'), KeyhushError);
   assert.throws(() => parseCompareInput('a | b ::', 'openai'), KeyhushError);
 });

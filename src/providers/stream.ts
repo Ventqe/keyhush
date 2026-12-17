@@ -1,17 +1,101 @@
+import { ProviderError, RequestAbortedError, isAbortError } from '../errors.js';
+
 export interface SseEvent {
   event: string;
   data: string;
+}
+
+/** Default idle timeout for each body read. Reset after every chunk. */
+export const STREAM_IDLE_TIMEOUT_MS = 60_000;
+
+export interface StreamReadOptions {
+  /** Maximum time to wait for the next chunk. Zero or negative disables the timer. */
+  idleTimeoutMs?: number;
+  /** Cancels the pending read. */
+  signal?: AbortSignal;
+  /** Provider name used in plain timeout messages. */
+  providerLabel?: string;
+}
+
+function timeoutText(ms: number): string {
+  if (ms < 1000) return `${Math.max(1, Math.round(ms))} milliseconds`;
+  return `${Math.max(1, Math.round(ms / 1000))} seconds`;
+}
+
+export function streamTimeoutError(providerLabel: string, timeoutMs: number): ProviderError {
+  return new ProviderError(`${providerLabel} stopped sending data for ${timeoutText(timeoutMs)}.`, {
+    kind: 'timeout',
+    hint: 'Check your connection and try again.',
+    provider: providerLabel,
+  });
+}
+
+/**
+ * Read one chunk with an idle timeout. The timer starts before the read and
+ * is cleared as soon as a chunk or error arrives. On timeout the reader is
+ * cancelled and a clear ProviderError is thrown.
+ */
+export async function readChunkWithIdleTimeout(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  idleTimeoutMs: number,
+  providerLabel: string,
+  signal?: AbortSignal,
+): Promise<{ done: boolean; value?: Uint8Array }> {
+  if (signal?.aborted) throw new RequestAbortedError();
+  if (!Number.isFinite(idleTimeoutMs) || idleTimeoutMs <= 0) return reader.read();
+
+  return await new Promise<{ done: boolean; value?: Uint8Array }>((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const cleanup = (): void => {
+      if (timer !== undefined) clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const fail = (error: Error, cancel: boolean): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (cancel) void reader.cancel().catch(() => undefined);
+      reject(error);
+    };
+    const onAbort = (): void => fail(new RequestAbortedError(), true);
+
+    timer = setTimeout(() => fail(streamTimeoutError(providerLabel, idleTimeoutMs), true), idleTimeoutMs);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    reader.read().then(
+      (result) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(result);
+      },
+      (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (signal?.aborted || isAbortError(error)) reject(new RequestAbortedError());
+        else reject(error);
+      },
+    );
+  });
 }
 
 /**
  * Parse a Server-Sent Events stream. Handles chunks split at any byte,
  * multi-line data, comments, CRLF and LF, and an optional final blank line.
  * Callers can `break` early; the reader is then cancelled and released.
+ * Each body read has an idle timeout that resets on every chunk.
  */
-export async function* readSse(body: ReadableStream<Uint8Array> | null): AsyncGenerator<SseEvent> {
+export async function* readSse(
+  body: ReadableStream<Uint8Array> | null,
+  options: StreamReadOptions = {},
+): AsyncGenerator<SseEvent> {
   if (!body) return;
   const reader = body.getReader();
   const decoder = new TextDecoder();
+  const idleTimeoutMs = options.idleTimeoutMs ?? STREAM_IDLE_TIMEOUT_MS;
+  const providerLabel = options.providerLabel ?? 'The provider';
   let buffer = '';
   let eventName = '';
   let dataLines: string[] = [];
@@ -45,7 +129,12 @@ export async function* readSse(body: ReadableStream<Uint8Array> | null): AsyncGe
 
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value } = await readChunkWithIdleTimeout(
+        reader,
+        idleTimeoutMs,
+        providerLabel,
+        options.signal,
+      );
       if (done) {
         finished = true;
         break;
@@ -79,16 +168,26 @@ export async function* readSse(body: ReadableStream<Uint8Array> | null): AsyncGe
 }
 
 /** Parse newline-delimited text (for Ollama NDJSON and plain-line streams). */
-export async function* readTextLines(body: ReadableStream<Uint8Array> | null): AsyncGenerator<string> {
+export async function* readTextLines(
+  body: ReadableStream<Uint8Array> | null,
+  options: StreamReadOptions = {},
+): AsyncGenerator<string> {
   if (!body) return;
   const reader = body.getReader();
   const decoder = new TextDecoder();
+  const idleTimeoutMs = options.idleTimeoutMs ?? STREAM_IDLE_TIMEOUT_MS;
+  const providerLabel = options.providerLabel ?? 'The provider';
   let buffer = '';
   let finished = false;
 
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value } = await readChunkWithIdleTimeout(
+        reader,
+        idleTimeoutMs,
+        providerLabel,
+        options.signal,
+      );
       if (done) {
         finished = true;
         break;

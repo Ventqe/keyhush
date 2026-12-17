@@ -17,8 +17,33 @@ function hasControlChars(text: string): boolean {
   return /[\u0000-\u001f\u007f]/.test(text);
 }
 
+function stripQuotes(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed.length >= 2) {
+    const first = trimmed[0];
+    const last = trimmed[trimmed.length - 1];
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+      return trimmed.slice(1, -1).trim();
+    }
+  }
+  return trimmed;
+}
+
+/** Clean one model ID: strip surrounding quotes and reject spaces, control characters and overlong IDs. */
+export function normalizeModelId(raw: string): string {
+  const text = stripQuotes(raw);
+  if (!text) throw new KeyhushError('Enter a model ID, for example gpt-6-luna.');
+  if (hasControlChars(text) || /\s/.test(text)) {
+    throw new KeyhushError('Model IDs cannot contain spaces, line breaks or control characters.', {
+      hint: 'Use the model ID exactly as listed, for example /model gpt-6-luna.',
+    });
+  }
+  if (text.length > 300) throw new KeyhushError('That model ID is too long (300 characters max).');
+  return text;
+}
+
 export function parseModelTarget(raw: string, currentProvider: ProviderId): ModelTarget {
-  const text = raw.trim();
+  const text = stripQuotes(raw);
   if (!text) throw new KeyhushError('Enter a model, for example provider:model or a model ID.');
   if (hasControlChars(text)) throw new KeyhushError('Model IDs cannot contain line breaks or control characters.');
   if (text.length > 300) throw new KeyhushError('That model ID is too long (300 characters max).');
@@ -28,16 +53,16 @@ export function parseModelTarget(raw: string, currentProvider: ProviderId): Mode
     const prefix = text.slice(0, colon);
     const provider = parseProviderId(prefix);
     if (provider) {
-      const model = text.slice(colon + 1).trim();
-      if (!model) {
+      const modelRaw = text.slice(colon + 1).trim();
+      if (!modelRaw) {
         throw new KeyhushError(`Model ID is missing after ${prefix}:. Use provider:model, for example groq:openai/gpt-oss-120b.`);
       }
-      if (model.length > 300) throw new KeyhushError('That model ID is too long (300 characters max).');
+      const model = normalizeModelId(modelRaw);
       return { provider, model };
     }
   }
 
-  return { provider: currentProvider, model: text };
+  return { provider: currentProvider, model: normalizeModelId(text) };
 }
 
 export function parseModelList(raw: string, currentProvider: ProviderId): ModelTarget[] {
@@ -123,6 +148,19 @@ export type CompareInput =
 
 const COMPARE_MODEL_COUNT_MESSAGE = 'Compare needs exactly 2 models. Separate them with | or comma.';
 
+function assertDistinctCompareModels(models: readonly ModelTarget[]): void {
+  const seen = new Set<string>();
+  for (const model of models) {
+    const key = formatModelTarget(model);
+    if (seen.has(key)) {
+      throw new KeyhushError('Compare needs two different models.', {
+        hint: 'Choose a different provider or model for each side.',
+      });
+    }
+    seen.add(key);
+  }
+}
+
 export function parseCompareInput(arg: string, currentProvider: ProviderId): CompareInput {
   const text = arg.trim();
   if (!text) return { kind: 'show' };
@@ -135,6 +173,7 @@ export function parseCompareInput(arg: string, currentProvider: ProviderId): Com
     if (!question) throw new KeyhushError('Add a question after ::.');
     const models = parseModelList(left, currentProvider);
     if (models.length !== 2) throw new KeyhushError(COMPARE_MODEL_COUNT_MESSAGE);
+    assertDistinctCompareModels(models);
     return { kind: 'run', models, question };
   }
 
@@ -143,6 +182,7 @@ export function parseCompareInput(arg: string, currentProvider: ProviderId): Com
     if (!split) return { kind: 'run', models: null, question: text };
     const models = split.tokens.map((token) => parseModelTarget(token, currentProvider));
     if (models.length !== 2) throw new KeyhushError(COMPARE_MODEL_COUNT_MESSAGE);
+    assertDistinctCompareModels(models);
     return split.task ? { kind: 'run', models, question: split.task } : { kind: 'set', models };
   }
 
@@ -150,6 +190,7 @@ export function parseCompareInput(arg: string, currentProvider: ProviderId): Com
     const parsed = parseQualifiedCommaSpec(text, currentProvider);
     if (parsed) {
       if (parsed.models.length !== 2) throw new KeyhushError(COMPARE_MODEL_COUNT_MESSAGE);
+      assertDistinctCompareModels(parsed.models);
       return parsed.task
         ? { kind: 'run', models: parsed.models, question: parsed.task }
         : { kind: 'set', models: parsed.models };

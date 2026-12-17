@@ -71,12 +71,16 @@ export interface ChatRequest extends ProviderAuth {
   signal?: AbortSignal;
   /** Called when the provider reports token usage for this request. */
   onUsage?: (usage: ChatUsage) => void;
+  /** Override the idle timeout for each body read (milliseconds). Used by tests. */
+  idleTimeoutMs?: number;
 }
 
 export type TextHandler = (text: string) => void;
 
 export interface ModelListRequest extends ProviderAuth {
   signal?: AbortSignal;
+  /** Override the idle timeout for each body read (milliseconds). Used by tests. */
+  idleTimeoutMs?: number;
 }
 
 export interface Provider {

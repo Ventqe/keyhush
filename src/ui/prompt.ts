@@ -134,9 +134,14 @@ export class TerminalPrompter implements Prompter {
         stdout.write('\b \b');
       };
 
+      let escapeBuffer = '';
       const onData = (chunk: string | Buffer) => {
-        const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
-        for (let i = 0; i < text.length; i++) {
+        const incoming = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+        const text = escapeBuffer + incoming;
+        escapeBuffer = '';
+        let i = 0;
+        while (i < text.length) {
+          if (settled) return;
           const ch = text[i] ?? '';
           if (ch === '\x03') {
             // Ctrl+C
@@ -149,30 +154,57 @@ export class TerminalPrompter implements Prompter {
           }
           if (ch === '\x7f' || ch === '\b') {
             if (value.length > 0) eraseOne();
+            i++;
             continue;
           }
           if (ch === '\x15') {
             // Ctrl+U: clear the line
             while (value.length > 0) eraseOne();
+            i++;
             continue;
           }
           if (ch === '\x1b') {
             // Skip escape sequences such as arrow keys and terminal paste markers.
-            const next = text[i + 1];
+            // If a sequence is split across chunks, keep the tail for the next chunk.
+            const rest = text.slice(i);
+            const next = rest[1];
+            if (next === undefined) {
+              escapeBuffer = rest;
+              return;
+            }
             if (next === '[') {
-              i += 2;
-              while (i < text.length && !/[A-Za-z~]/.test(text[i] ?? '')) i++;
+              let end = 2;
+              while (end < rest.length) {
+                const code = (rest[end] ?? '').charCodeAt(0);
+                if (code >= 0x40 && code <= 0x7e) break;
+                end++;
+              }
+              if (end >= rest.length) {
+                escapeBuffer = rest;
+                return;
+              }
+              i += end + 1;
               continue;
             }
             if (next === 'O') {
-              i += 2;
+              if (rest.length < 3) {
+                escapeBuffer = rest;
+                return;
+              }
+              i += 3;
               continue;
             }
+            // Lone ESC before another key: skip the ESC and process the next character.
+            i++;
             continue;
           }
-          if (ch < ' ') continue;
+          if (ch < ' ') {
+            i++;
+            continue;
+          }
           value += ch;
           stdout.write('*');
+          i++;
         }
       };
 

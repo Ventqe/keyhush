@@ -67,7 +67,7 @@ test('displayPath is relative for a parent file and a folder named KEYHUSH.md is
   assert.equal(memory.content, '# Parent notes\n');
 });
 
-test('a symlink to a regular file is followed, and a broken symlink is skipped', async (t) => {
+test('a symlink to a regular file is refused, and a broken symlink is skipped', async (t) => {
   const root = await makeTempDir(t);
   const folder = path.join(root, 'work');
   await mkdir(folder, { recursive: true });
@@ -81,16 +81,39 @@ test('a symlink to a regular file is followed, and a broken symlink is skipped',
     t.skip('symlinks are not available on this system');
     return;
   }
-  assert.equal(await findMemoryFile(folder), link);
-  const memory = await loadProjectMemory(folder);
-  assert.ok(memory);
-  assert.equal(memory.content, '# Linked memory\n');
+  assert.equal(await findMemoryFile(folder), null);
+  assert.equal(await loadProjectMemory(folder), null);
 
-  // A broken or non-file symlink is skipped.
+  // A symlink to a directory is also refused.
+  const dirFolder = path.join(root, 'dir-link');
+  await mkdir(dirFolder, { recursive: true });
+  await symlink(root, path.join(dirFolder, MEMORY_FILE_NAME));
+  assert.equal(await findMemoryFile(dirFolder), null);
+
+  // A broken symlink is skipped.
   const brokenFolder = path.join(root, 'broken');
   await mkdir(brokenFolder, { recursive: true });
   await symlink(path.join(root, 'missing.md'), path.join(brokenFolder, MEMORY_FILE_NAME));
   assert.equal(await findMemoryFile(brokenFolder), null);
+  assert.equal(await loadProjectMemory(brokenFolder), null);
+});
+
+test('a symlinked KEYHUSH.md does not leak its target contents', async (t) => {
+  const root = await makeTempDir(t);
+  const folder = path.join(root, 'repo');
+  await mkdir(folder, { recursive: true });
+  const secretLike = path.join(root, 'id_rsa');
+  await writeFile(secretLike, 'FAKE-PRIVATE-KEY-DO-NOT-SEND\n', 'utf8');
+  try {
+    await symlink(secretLike, path.join(folder, MEMORY_FILE_NAME));
+  } catch {
+    t.skip('symlinks are not available on this system');
+    return;
+  }
+
+  const memory = await loadProjectMemory(folder);
+  assert.equal(memory, null);
+  assert.equal(await findMemoryFile(folder), null);
 });
 
 test('large files are capped at MAX_MEMORY_BYTES with a truncation marker and the full size', async (t) => {
@@ -106,6 +129,50 @@ test('large files are capped at MAX_MEMORY_BYTES with a truncation marker and th
   assert.match(memory.content, /Only the first 16 KB is used/);
   assert.ok(memory.content.length <= MAX_MEMORY_BYTES + 200);
   assert.ok(!memory.content.includes('TAIL MARKER'));
+});
+
+test('very large files only read up to the cap and never include tail contents', async (t) => {
+  const root = await makeTempDir(t);
+  const filler = 'B'.repeat(2 * 1024 * 1024);
+  await writeFile(path.join(root, MEMORY_FILE_NAME), `${filler}\nTAIL-MARKER-2MB\n`, 'utf8');
+
+  const memory = await loadProjectMemory(root);
+  assert.ok(memory);
+  assert.equal(memory.truncated, true);
+  assert.equal(memory.bytes, Buffer.byteLength(filler) + Buffer.byteLength('\nTAIL-MARKER-2MB\n'));
+  assert.ok(memory.content.startsWith('B'.repeat(1024)));
+  assert.ok(!memory.content.includes('TAIL-MARKER'));
+  assert.ok(memory.content.length <= MAX_MEMORY_BYTES + 200);
+});
+
+test('truncation does not split a multi-byte UTF-8 character at the 16 KB boundary', async (t) => {
+  const root = await makeTempDir(t);
+  // The 3-byte euro sign starts one byte before the cap, so the cut lands inside it.
+  const content = `${'A'.repeat(MAX_MEMORY_BYTES - 1)}€${'B'.repeat(64)}`;
+  await writeFile(path.join(root, MEMORY_FILE_NAME), content, 'utf8');
+
+  const memory = await loadProjectMemory(root);
+  assert.ok(memory);
+  assert.equal(memory.truncated, true);
+  assert.ok(!memory.content.includes('\uFFFD'));
+  assert.ok(memory.content.startsWith('A'.repeat(MAX_MEMORY_BYTES - 1)));
+  assert.match(memory.content, /Only the first 16 KB is used/);
+  // The prefix before the marker must be valid UTF-8 on its own.
+  const prefix = memory.content.split('\n\n[KEYHUSH.md')[0] ?? '';
+  assert.equal(new TextDecoder('utf-8', { fatal: true }).decode(new TextEncoder().encode(prefix)), prefix);
+
+  // A 4-byte emoji straddling the boundary is trimmed whole too.
+  const root2 = await makeTempDir(t);
+  await writeFile(
+    path.join(root2, MEMORY_FILE_NAME),
+    `${'C'.repeat(MAX_MEMORY_BYTES - 2)}😀${'D'.repeat(64)}`,
+    'utf8',
+  );
+  const memory2 = await loadProjectMemory(root2);
+  assert.ok(memory2);
+  assert.equal(memory2.truncated, true);
+  assert.ok(!memory2.content.includes('\uFFFD'));
+  assert.ok(memory2.content.startsWith('C'.repeat(MAX_MEMORY_BYTES - 2)));
 });
 
 test('memoryContextText and injectMemory prepend context without changing the input', () => {

@@ -1,7 +1,16 @@
-import { KeyhushError, ProviderError, RequestAbortedError, isAbortError } from '../errors.js';
+import { KeyhushError, ProviderError } from '../errors.js';
 import type { Secret } from '../security/secrets.js';
 import { PROVIDERS, joinUrl } from './catalog.js';
-import { asStreamError, parseJsonResponse, readTextLimited, sendFetch, throwHttpError } from './http.js';
+import {
+  asStreamError,
+  parseJsonResponse,
+  readTextLimited,
+  retryBeforeFirstText,
+  sendFetch,
+  sendFetchWithRetry,
+  stopReasonError,
+  throwHttpError,
+} from './http.js';
 import { readSse } from './stream.js';
 import type { ChatMessage, ChatUsage, FetchLike, ModelInfo, ModelListRequest, Provider, ProviderId, TextHandler, ChatRequest } from './types.js';
 
@@ -64,9 +73,11 @@ async function sendCompatFetch(
   signal?: AbortSignal,
 ): Promise<Response> {
   try {
-    return await sendFetch(fetchImpl, config.label, url, init, signal);
+    return config.local
+      ? await sendFetch(fetchImpl, config.label, url, init, signal)
+      : await sendFetchWithRetry(fetchImpl, config.label, url, init, signal);
   } catch (error) {
-    if (config.local && error instanceof ProviderError && (error.kind === 'network' || error.kind === 'timeout')) {
+    if (config.local && error instanceof ProviderError && error.kind === 'network') {
       throw localNotRunningError(config, baseUrl);
     }
     throw error;
@@ -85,6 +96,12 @@ function nonStreamContent(data: unknown): string {
   const first = data.choices[0];
   if (!isRecord(first) || !isRecord(first.message)) return '';
   return typeof first.message.content === 'string' ? first.message.content : '';
+}
+
+function nonStreamFinishReason(data: unknown): string | undefined {
+  if (!isRecord(data) || !Array.isArray(data.choices)) return undefined;
+  const first = data.choices[0];
+  return isRecord(first) && typeof first.finish_reason === 'string' ? first.finish_reason : undefined;
 }
 
 /** Map a chat message to the OpenAI-compatible shape, with image parts when present. */
@@ -159,74 +176,113 @@ export async function openAiCompatibleChat(
   // gateways can reject unknown body fields.
   if (config.includeStreamOptions && id !== 'custom') body.stream_options = { include_usage: true };
 
-  const response = await sendCompatFetch(
-    config,
-    base,
-    fetchImpl,
-    url,
-    {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-    },
-    request.signal,
-  );
+  const runOnce = async (emit: TextHandler): Promise<void> => {
+    const response = await sendCompatFetch(
+      config,
+      base,
+      fetchImpl,
+      url,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      },
+      request.signal,
+    );
 
-  if (!response.ok) await throwHttpError(label, response);
+    if (!response.ok) await throwHttpError(label, response);
 
-  const contentType = response.headers.get('content-type') ?? '';
-  if (contentType.includes('application/json') && !contentType.includes('text/event-stream')) {
-    // Some gateways ignore stream:true and return one JSON object. Accept it safely.
-    let data: unknown;
+    const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+    const isEventStream = contentType.includes('text/event-stream');
+    const isPlainJsonLike =
+      !isEventStream && (contentType.includes('application/json') || contentType.includes('text/plain'));
+
+    if (isPlainJsonLike) {
+      // Some gateways ignore stream:true and return one JSON object, sometimes
+      // with a text/plain content type. Accept it safely.
+      let data: unknown;
+      try {
+        const text = await readTextLimited(response, 8_000_000, {
+          idleTimeoutMs: request.idleTimeoutMs,
+          providerLabel: label,
+          signal: request.signal,
+        });
+        data = parseJsonResponse(label, text);
+      } catch (error) {
+        throw asStreamError(label, error, request.signal);
+      }
+      const errorMessage = eventError(data);
+      if (errorMessage) throw new ProviderError(`${label} reported an error: ${errorMessage}`, { kind: 'stream' });
+      const content = nonStreamContent(data);
+      if (content) emit(content);
+      const usage = usageFrom(data);
+      if (usage && request.onUsage) request.onUsage(usage);
+      const stopError = stopReasonError(label, nonStreamFinishReason(data));
+      if (stopError) throw stopError;
+      return;
+    }
+
+    let sawDone = false;
+    let finishReason: string | undefined;
     try {
-      data = parseJsonResponse(label, await readTextLimited(response, 8_000_000));
+      for await (const event of readSse(response.body, {
+        idleTimeoutMs: request.idleTimeoutMs,
+        providerLabel: label,
+        signal: request.signal,
+      })) {
+        const data = event.data.trim();
+        if (!data) continue;
+        if (data === '[DONE]') {
+          sawDone = true;
+          break;
+        }
+
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(data);
+        } catch {
+          throw new ProviderError(`${label} sent a streamed event keyhush could not read.`, { kind: 'stream' });
+        }
+
+        const errorMessage = eventError(parsed);
+        if (errorMessage) throw new ProviderError(`${label} reported an error: ${errorMessage}`, { kind: 'stream' });
+
+        const usage = usageFrom(parsed);
+        if (usage && request.onUsage) request.onUsage(usage);
+
+        const choices = isRecord(parsed) && Array.isArray(parsed.choices) ? parsed.choices : [];
+        const first = choices[0];
+        if (!isRecord(first)) continue;
+
+        // OpenRouter can put an error object on the choice itself.
+        if (isRecord(first.error) && typeof first.error.message === 'string') {
+          throw new ProviderError(`${label} reported an error: ${first.error.message}`, { kind: 'stream' });
+        }
+
+        if (typeof first.finish_reason === 'string' && first.finish_reason) {
+          finishReason = first.finish_reason;
+        }
+
+        const delta = isRecord(first.delta) ? first.delta : null;
+        const text = delta?.content;
+        if (typeof text === 'string' && text.length > 0) emit(text);
+      }
     } catch (error) {
       throw asStreamError(label, error, request.signal);
     }
-    const errorMessage = eventError(data);
-    if (errorMessage) throw new ProviderError(`${label} reported an error: ${errorMessage}`, { kind: 'stream' });
-    const content = nonStreamContent(data);
-    if (content) onText(content);
-    const usage = usageFrom(data);
-    if (usage && request.onUsage) request.onUsage(usage);
-    return;
-  }
 
-  try {
-    for await (const event of readSse(response.body)) {
-      const data = event.data.trim();
-      if (!data) continue;
-      if (data === '[DONE]') break;
-
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(data);
-      } catch {
-        throw new ProviderError(`${label} sent a streamed event keyhush could not read.`, { kind: 'stream' });
-      }
-
-      const errorMessage = eventError(parsed);
-      if (errorMessage) throw new ProviderError(`${label} reported an error: ${errorMessage}`, { kind: 'stream' });
-
-      const usage = usageFrom(parsed);
-      if (usage && request.onUsage) request.onUsage(usage);
-
-      const choices = isRecord(parsed) && Array.isArray(parsed.choices) ? parsed.choices : [];
-      const first = choices[0];
-      if (!isRecord(first)) continue;
-
-      // OpenRouter can put an error object on the choice itself.
-      if (isRecord(first.error) && typeof first.error.message === 'string') {
-        throw new ProviderError(`${label} reported an error: ${first.error.message}`, { kind: 'stream' });
-      }
-
-      const delta = isRecord(first.delta) ? first.delta : null;
-      const text = delta?.content;
-      if (typeof text === 'string' && text.length > 0) onText(text);
+    if (!sawDone) {
+      throw new ProviderError(`${label} connection closed before the reply finished.`, {
+        kind: 'interrupted',
+        hint: 'Check your connection and try again.',
+        provider: label,
+      });
     }
-  } catch (error) {
-    throw asStreamError(label, error, request.signal);
-  }
+    const stopError = stopReasonError(label, finishReason);
+    if (stopError) throw stopError;
+  };
+
+  await retryBeforeFirstText(request.signal, runOnce, onText);
 }
 
 /** GET a JSON document with optional Bearer auth. */
@@ -237,6 +293,7 @@ async function fetchModelsJson(
   url: string,
   apiKey: Secret | undefined,
   signal: AbortSignal | undefined,
+  idleTimeoutMs?: number,
 ): Promise<unknown> {
   const label = config.label;
   const headers: Record<string, string> = { Accept: 'application/json' };
@@ -247,10 +304,13 @@ async function fetchModelsJson(
 
   let text: string;
   try {
-    text = await readTextLimited(response, 8_000_000);
+    text = await readTextLimited(response, 8_000_000, {
+      idleTimeoutMs,
+      providerLabel: label,
+      signal,
+    });
   } catch (error) {
-    if (signal?.aborted || isAbortError(error)) throw new RequestAbortedError();
-    throw new ProviderError(`${label} connection was interrupted while listing models.`, { kind: 'network' });
+    throw asStreamError(label, error, signal);
   }
   return parseJsonResponse(label, text);
 }
@@ -574,7 +634,15 @@ export function createOpenRouterProvider(fetchImpl: FetchLike): Provider {
     listModels: async (request: ModelListRequest = {}) => {
       // The catalog is public. Do not send the key here; it is only needed for chat.
       const url = `${config.baseUrl}/models?endpoints=/api/v1/chat/completions`;
-      const json = await fetchModelsJson(config, config.baseUrl, fetchImpl, url, undefined, request.signal);
+      const json = await fetchModelsJson(
+        config,
+        config.baseUrl,
+        fetchImpl,
+        url,
+        undefined,
+        request.signal,
+        request.idleTimeoutMs,
+      );
       return parseOpenRouterModels(json);
     },
   };
@@ -640,7 +708,15 @@ function makeCompatProvider(
           ? options.modelsUrl
           : joinUrl(base, options.modelsUrl)
         : joinUrl(base, 'models');
-      const json = await fetchModelsJson(config, base, fetchImpl, modelListUrl, apiKey, request.signal);
+      const json = await fetchModelsJson(
+        config,
+        base,
+        fetchImpl,
+        modelListUrl,
+        apiKey,
+        request.signal,
+        request.idleTimeoutMs,
+      );
       return options.parseModels ? options.parseModels(json) : parseOpenAiStyleModels(json, parse);
     },
   };

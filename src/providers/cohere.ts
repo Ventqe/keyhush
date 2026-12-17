@@ -1,6 +1,14 @@
 import { ProviderError } from '../errors.js';
 import { PROVIDERS, joinUrl } from './catalog.js';
-import { asStreamError, parseJsonResponse, readTextLimited, sendFetch, throwHttpError } from './http.js';
+import {
+  asStreamError,
+  parseJsonResponse,
+  readTextLimited,
+  retryBeforeFirstText,
+  sendFetchWithRetry,
+  stopReasonError,
+  throwHttpError,
+} from './http.js';
 import { readSse } from './stream.js';
 import type { ChatRequest, ChatUsage, FetchLike, ModelInfo, ModelListRequest, Provider, TextHandler } from './types.js';
 
@@ -49,6 +57,18 @@ function nonStreamContent(data: unknown): string {
     if (isRecord(part) && typeof part.text === 'string') text += part.text;
   }
   return text;
+}
+
+function finishReasonFrom(data: unknown): string | undefined {
+  if (!isRecord(data) || !isRecord(data.delta)) return undefined;
+  const reason = data.delta.finish_reason;
+  return typeof reason === 'string' && reason.trim() ? reason : undefined;
+}
+
+function nonStreamFinishReason(data: unknown): string | undefined {
+  if (!isRecord(data)) return undefined;
+  if (typeof data.finish_reason === 'string' && data.finish_reason.trim()) return data.finish_reason;
+  return finishReasonFrom(data);
 }
 
 function nonStreamUsage(data: unknown): ChatUsage | null {
@@ -128,83 +148,121 @@ export function createCohereProvider(fetchImpl: FetchLike): Provider {
         };
       });
 
-      const response = await sendFetch(
-        fetchImpl,
-        label,
-        joinUrl(baseUrl, 'v2/chat'),
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'text/event-stream',
-            Authorization: `Bearer ${apiKey.reveal()}`,
+      const runOnce = async (emit: TextHandler): Promise<void> => {
+        const response = await sendFetchWithRetry(
+          fetchImpl,
+          label,
+          joinUrl(baseUrl, 'v2/chat'),
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'text/event-stream',
+              Authorization: `Bearer ${apiKey.reveal()}`,
+            },
+            body: JSON.stringify({ model: request.model, messages, stream: true }),
           },
-          body: JSON.stringify({ model: request.model, messages, stream: true }),
-        },
-        request.signal,
-      );
+          request.signal,
+        );
 
-      if (!response.ok) await throwHttpError(label, response);
+        if (!response.ok) await throwHttpError(label, response);
 
-      const contentType = response.headers.get('content-type') ?? '';
-      if (contentType.includes('application/json') && !contentType.includes('text/event-stream')) {
-        let data: unknown;
+        const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+        const isEventStream = contentType.includes('text/event-stream');
+        const isPlainJsonLike =
+          !isEventStream && (contentType.includes('application/json') || contentType.includes('text/plain'));
+        if (isPlainJsonLike) {
+          let data: unknown;
+          try {
+            data = parseJsonResponse(
+              label,
+              await readTextLimited(response, 8_000_000, {
+                idleTimeoutMs: request.idleTimeoutMs,
+                providerLabel: label,
+                signal: request.signal,
+              }),
+            );
+          } catch (error) {
+            throw asStreamError(label, error, request.signal);
+          }
+          const message = errorMessageFrom(data);
+          if (message) throw new ProviderError(`Cohere reported an error: ${message}`, { kind: 'stream' });
+          const content = nonStreamContent(data);
+          if (content) emit(content);
+          const usage = nonStreamUsage(data);
+          if (usage && request.onUsage) request.onUsage(usage);
+          const stopError = stopReasonError(label, nonStreamFinishReason(data));
+          if (stopError) throw stopError;
+          return;
+        }
+
+        let sawEnd = false;
+        let finishReason: string | undefined;
         try {
-          data = parseJsonResponse(label, await readTextLimited(response, 8_000_000));
+          for await (const event of readSse(response.body, {
+            idleTimeoutMs: request.idleTimeoutMs,
+            providerLabel: label,
+            signal: request.signal,
+          })) {
+            const data = event.data.trim();
+            if (!data) continue;
+            if (data === '[DONE]') {
+              sawEnd = true;
+              break;
+            }
+
+            let parsed: unknown;
+            try {
+              parsed = JSON.parse(data);
+            } catch {
+              throw new ProviderError('Cohere sent a streamed event keyhush could not read.', { kind: 'stream' });
+            }
+            if (!isRecord(parsed)) continue;
+
+            const type = typeof parsed.type === 'string' ? parsed.type : event.event;
+            if (type === 'error' || isRecord(parsed.error)) {
+              const message = errorMessageFrom(parsed) ?? 'Unknown error';
+              throw new ProviderError(`Cohere reported an error: ${message}`, { kind: 'stream' });
+            }
+
+            if (type === 'content-delta') {
+              const delta = isRecord(parsed.delta) ? parsed.delta : null;
+              const message = delta && isRecord(delta.message) ? delta.message : null;
+              const content = message && isRecord(message.content) ? message.content : null;
+              const text = content?.text;
+              if (typeof text === 'string' && text.length > 0) emit(text);
+            }
+
+            if (type === 'message-end') {
+              const usage = usageFrom(parsed);
+              if (usage && request.onUsage) request.onUsage(usage);
+              const reason = finishReasonFrom(parsed);
+              if (reason) finishReason = reason;
+              sawEnd = true;
+              break;
+            }
+          }
         } catch (error) {
           throw asStreamError(label, error, request.signal);
         }
-        const message = errorMessageFrom(data);
-        if (message) throw new ProviderError(`Cohere reported an error: ${message}`, { kind: 'stream' });
-        const content = nonStreamContent(data);
-        if (content) onText(content);
-        const usage = nonStreamUsage(data);
-        if (usage && request.onUsage) request.onUsage(usage);
-        return;
-      }
 
-      try {
-        for await (const event of readSse(response.body)) {
-          const data = event.data.trim();
-          if (!data) continue;
-          if (data === '[DONE]') break;
-
-          let parsed: unknown;
-          try {
-            parsed = JSON.parse(data);
-          } catch {
-            throw new ProviderError('Cohere sent a streamed event keyhush could not read.', { kind: 'stream' });
-          }
-          if (!isRecord(parsed)) continue;
-
-          const type = typeof parsed.type === 'string' ? parsed.type : event.event;
-          if (type === 'error' || isRecord(parsed.error)) {
-            const message = errorMessageFrom(parsed) ?? 'Unknown error';
-            throw new ProviderError(`Cohere reported an error: ${message}`, { kind: 'stream' });
-          }
-
-          if (type === 'content-delta') {
-            const delta = isRecord(parsed.delta) ? parsed.delta : null;
-            const message = delta && isRecord(delta.message) ? delta.message : null;
-            const content = message && isRecord(message.content) ? message.content : null;
-            const text = content?.text;
-            if (typeof text === 'string' && text.length > 0) onText(text);
-          }
-
-          if (type === 'message-end') {
-            const usage = usageFrom(parsed);
-            if (usage && request.onUsage) request.onUsage(usage);
-            break;
-          }
+        if (!sawEnd) {
+          throw new ProviderError(`${label} connection closed before the reply finished.`, {
+            kind: 'interrupted',
+            hint: 'Check your connection and try again.',
+            provider: label,
+          });
         }
-      } catch (error) {
-        throw asStreamError(label, error, request.signal);
-      }
+        const stopError = stopReasonError(label, finishReason);
+        if (stopError) throw stopError;
+      };
+
+      await retryBeforeFirstText(request.signal, runOnce, onText);
     },
 
     async listModels(request: ModelListRequest = {}): Promise<ModelInfo[]> {
       const apiKey = requireKey(request.apiKey);
-      const response = await sendFetch(
+      const response = await sendFetchWithRetry(
         fetchImpl,
         label,
         joinUrl(baseUrl, 'v1/models?page_size=100&endpoint=chat'),
@@ -218,7 +276,11 @@ export function createCohereProvider(fetchImpl: FetchLike): Provider {
 
       let text: string;
       try {
-        text = await readTextLimited(response, 8_000_000);
+        text = await readTextLimited(response, 8_000_000, {
+          idleTimeoutMs: request.idleTimeoutMs,
+          providerLabel: label,
+          signal: request.signal,
+        });
       } catch (error) {
         throw asStreamError(label, error, request.signal);
       }

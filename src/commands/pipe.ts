@@ -34,14 +34,27 @@ export interface PipeCommandOptions {
   columns?: number;
 }
 
-/** Read all of stdin as UTF-8. A TTY is never read, so interactive use never blocks here. */
+/** Largest piped stdin accepted in one-shot mode. */
+export const MAX_STDIN_BYTES = 1024 * 1024;
+
+function stdinTooLargeError(): KeyhushError {
+  return new KeyhushError('Piped input is larger than 1 MB.', {
+    hint: 'Reduce the input, or put a short summary or file name in the prompt instead.',
+  });
+}
+
+/** Read all of stdin as UTF-8, up to MAX_STDIN_BYTES. A TTY is never read. */
 export async function readStdinText(stdin: NodeJS.ReadStream | NodeJS.ReadableStream): Promise<string> {
   if ((stdin as { isTTY?: boolean }).isTTY) return '';
   const chunks: Buffer[] = [];
+  let total = 0;
   for await (const chunk of stdin as AsyncIterable<Buffer | string>) {
-    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : Buffer.from(chunk));
+    const buffer = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk);
+    if (total + buffer.byteLength > MAX_STDIN_BYTES) throw stdinTooLargeError();
+    chunks.push(buffer);
+    total += buffer.byteLength;
   }
-  return Buffer.concat(chunks).toString('utf8');
+  return Buffer.concat(chunks, total).toString('utf8');
 }
 
 function formatMoney(amount: number, currency: string): string {
@@ -124,6 +137,7 @@ export async function runPipeCommand(prompt: string, options: PipeCommandOptions
     // 1. Gather input: prompt args plus piped text. Never read a TTY.
     let stdinText = '';
     if (options.stdinText !== undefined) {
+      if (Buffer.byteLength(options.stdinText, 'utf8') > MAX_STDIN_BYTES) throw stdinTooLargeError();
       stdinText = options.stdinText;
     } else {
       const stdin = options.stdin ?? process.stdin;
@@ -217,8 +231,10 @@ export async function runPipeCommand(prompt: string, options: PipeCommandOptions
     // stderr and only when stdout is a terminal.
     const providers = options.providers ?? createProviders();
     const baseUrl = providerId === 'custom' ? config.customBaseUrl : undefined;
+    // The spinner is gated on an interactive terminal, accessibility and
+    // colour-suppression switches, not on the theme's colour setting.
     const spinnerEnabled =
-      Boolean(stdout.isTTY) && stdoutStyle.enabled && !accessible && !isDumbTerminal(env);
+      Boolean(stdout.isTTY) && !accessible && env.NO_COLOR === undefined && !isDumbTerminal(env);
     const stderrStyle = createStyle(stderr as { isTTY?: boolean }, env, getTheme(config), { accessible });
     spinner = new Spinner({
       out: (text) => {
@@ -231,6 +247,7 @@ export async function runPipeCommand(prompt: string, options: PipeCommandOptions
     const lineMode = accessible || (Boolean(stdout.isTTY) && (spinnerEnabled || !stdoutStyle.enabled));
     const ttyStream = lineMode ? new MarkdownStream(stdoutStyle) : null;
     let reply = '';
+    let pendingWhitespace = '';
     let started = false;
     const beginReply = (): void => {
       if (started) return;
@@ -250,13 +267,21 @@ export async function runPipeCommand(prompt: string, options: PipeCommandOptions
         },
         (delta) => {
           if (!delta) return;
-          beginReply();
           reply += delta;
+          // Hold leading whitespace so a whitespace-only reply is treated as empty
+          // and never written to stdout.
+          if (!/\S/.test(reply)) {
+            pendingWhitespace += delta;
+            return;
+          }
+          beginReply();
+          const readyDelta = pendingWhitespace ? pendingWhitespace + delta : delta;
+          pendingWhitespace = '';
           if (ttyStream) {
-            const ready = ttyStream.write(delta);
+            const ready = ttyStream.write(readyDelta);
             if (ready) stdout.write(accessible ? wrapPlainChunk(ready, width) : ready);
           } else {
-            stdout.write(delta);
+            stdout.write(readyDelta);
           }
         },
       );
@@ -270,7 +295,7 @@ export async function runPipeCommand(prompt: string, options: PipeCommandOptions
     }
     spinner.stop();
 
-    if (!reply) {
+    if (!reply.trim()) {
       throw new ProviderError('The provider returned an empty reply.', {
         kind: 'empty',
         hint: 'Try again, or pick another model with /models.',

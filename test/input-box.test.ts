@@ -175,3 +175,114 @@ test('BoxInput Tab completes commands and arguments, and shows suggestions when 
   assert.equal(await third, null);
   box.close();
 });
+
+test('BoxInput turns bracketed paste on when it opens and off once on close', async () => {
+  const input = new FakeTtyInput();
+  const output = new FakeTtyOutput();
+  const box = new BoxInput(input as unknown as NodeJS.ReadStream, output as unknown as NodeJS.WriteStream, plainStyle);
+
+  const pending = box.next();
+  assert.ok(output.text().includes('\x1b[?2004h'));
+  input.write('\x03');
+  assert.equal(await pending, null);
+  box.close();
+  box.close();
+  assert.equal(output.text().split('\x1b[?2004l').length - 1, 1);
+});
+
+test('BoxInput inserts a bracketed multi-line paste with CR and CRLF, including split markers, and submits on final Enter', async () => {
+  const input = new FakeTtyInput();
+  const output = new FakeTtyOutput();
+  const box = new BoxInput(input as unknown as NodeJS.ReadStream, output as unknown as NodeJS.WriteStream, plainStyle);
+
+  const pending = box.next();
+  input.write('\x1b[20');
+  input.write('0~line one\r\nline two\rline three\x1b[20');
+  input.write('1~');
+  input.write('\r');
+  assert.equal(await pending, 'line one\nline two\nline three');
+  box.close();
+});
+
+test('BoxInput treats CR followed by more text in one chunk as a newline (Windows paste without markers)', async () => {
+  const input = new FakeTtyInput();
+  const output = new FakeTtyOutput();
+  const box = new BoxInput(input as unknown as NodeJS.ReadStream, output as unknown as NodeJS.WriteStream, plainStyle);
+
+  const first = box.next();
+  input.write('line one\rline two\r\nline three\r');
+  assert.equal(await first, 'line one\nline two\nline three');
+
+  const second = box.next();
+  input.write('one\rtwo');
+  input.write('\r');
+  assert.equal(await second, 'one\ntwo');
+  box.close();
+});
+
+test('BoxInput inserts a large pasted chunk once with few redraw writes', async () => {
+  const input = new FakeTtyInput();
+  const output = new FakeTtyOutput();
+  const box = new BoxInput(input as unknown as NodeJS.ReadStream, output as unknown as NodeJS.WriteStream, plainStyle);
+
+  const payload = 'x'.repeat(20_000);
+  const pending = box.next();
+  const before = output.chunks.length;
+  input.write(`\x1b[200~${payload}\x1b[201~`);
+  const afterPaste = output.chunks.length;
+  input.write('\r');
+  assert.equal(await pending, payload);
+  assert.ok(afterPaste - before <= 4, `paste caused ${afterPaste - before} writes`);
+  assert.ok(output.chunks.length - before <= 12, `total writes ${output.chunks.length - before}`);
+  box.close();
+});
+
+test('BoxInput keeps type-ahead during a reply hidden, never prints an unsent > draft, and delivers queued lines next', async () => {
+  const input = new FakeTtyInput();
+  const output = new FakeTtyOutput();
+  const box = new BoxInput(input as unknown as NodeJS.ReadStream, output as unknown as NodeJS.WriteStream, plainStyle);
+
+  const first = box.next();
+  input.write('first\r');
+  assert.equal(await first, 'first');
+  const before = output.chunks.length;
+
+  // No waiter is open now (as during a streaming reply).
+  input.write('draft');
+  input.write('\x1b[200~ignored paste\x1b[201~');
+  input.write('\r');
+  assert.equal(output.chunks.length, before, 'idle typing must not echo or redraw');
+  assert.ok(!output.text().includes('> draft'));
+
+  const second = box.next();
+  assert.equal(await second, 'draft');
+  assert.equal(output.text().split('> draft').length - 1, 1);
+  assert.ok(!output.text().includes('ignored paste'));
+
+  // Ctrl+C still reaches the interrupt handler while a reply is streaming.
+  let interrupts = 0;
+  box.onInterrupt(() => {
+    interrupts++;
+  });
+  const third = box.next();
+  input.write('third\r');
+  assert.equal(await third, 'third');
+  input.write('partial\x03');
+  assert.equal(interrupts, 1);
+  assert.ok(!output.text().includes('partial'));
+  box.close();
+});
+
+test('BoxInput setStyle restyles a waiting box immediately', async () => {
+  const input = new FakeTtyInput();
+  const output = new FakeTtyOutput();
+  const box = new BoxInput(input as unknown as NodeJS.ReadStream, output as unknown as NodeJS.WriteStream, plainStyle);
+
+  const pending = box.next();
+  const hue = createStyle({ isTTY: true }, {}, 'hush');
+  box.setStyle(hue);
+  assert.ok(output.text().includes('\x1b['));
+  input.write('\x03');
+  assert.equal(await pending, null);
+  box.close();
+});

@@ -18,6 +18,15 @@ function crash(error: unknown): never {
 process.on('uncaughtException', crash);
 process.on('unhandledRejection', (reason) => crash(reason));
 
+/** Exit quietly when a downstream pipe closes (for example `keyhush ... | head`). */
+function onStreamError(error: NodeJS.ErrnoException): void {
+  if (error?.code === 'EPIPE') process.exit(0);
+  throw error;
+}
+
+process.stdout.on('error', onStreamError);
+process.stderr.on('error', onStreamError);
+
 runCli(process.argv.slice(2))
   .then((code) => {
     if (process.stdin.isTTY) process.stdin.pause();

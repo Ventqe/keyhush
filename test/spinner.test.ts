@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Spinner, SPINNER_FRAMES, SPINNER_WORDS, pickSpinnerWord } from '../src/ui/spinner.js';
-import { plainStyle } from '../src/ui/style.js';
+import { createStyle, plainStyle } from '../src/ui/style.js';
 
 test('spinner word list has the requested words and picks one per request', () => {
   assert.deepEqual(
@@ -68,6 +68,41 @@ test('spinner animates frames, stops cleanly and clears its timer', () => {
   assert.equal(writes.length, 3);
   spinner.stop();
   assert.equal(writes.length, 3);
+});
+
+test('plain theme style does not disable an interactive spinner; accessible mode does', () => {
+  const plainTheme = createStyle({ isTTY: true }, {}, 'plain');
+  assert.equal(plainTheme.enabled, false);
+
+  const writes: string[] = [];
+  const spinner = new Spinner({
+    out: (text) => writes.push(text),
+    enabled: true,
+    style: plainTheme,
+    random: () => 0,
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => undefined,
+  });
+  spinner.start();
+  assert.equal(spinner.running, true);
+  assert.equal(writes.length, 1);
+  assert.ok(writes[0]?.includes('Simmering…'));
+  spinner.stop();
+
+  const accessibleWrites: string[] = [];
+  const accessible = new Spinner({
+    out: (text) => accessibleWrites.push(text),
+    enabled: true,
+    accessible: true,
+    style: plainTheme,
+    setIntervalFn: () => {
+      assert.fail('accessible spinner must not start a timer');
+    },
+    clearIntervalFn: () => undefined,
+  });
+  accessible.start();
+  assert.equal(accessible.running, false);
+  assert.deepEqual(accessibleWrites, []);
 });
 
 test('spinner stays silent and sets no timer when disabled (non-TTY or NO_COLOR)', () => {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import {
   createDefaultConfig,
@@ -9,6 +10,7 @@ import {
   withTheme,
 } from '../src/config/config.js';
 import { ConfigError } from '../src/errors.js';
+import { ReadlineInput } from '../src/ui/line-input.js';
 import { THEME_NAMES, createStyle, isThemeName, parseThemeName } from '../src/ui/style.js';
 import { makeSafePaths } from './helpers.js';
 
@@ -69,6 +71,28 @@ test('NO_COLOR, TERM=dumb and non-TTY output disable all styling', () => {
     assert.equal(style.heading('head'), 'head');
     assert.ok(!style.red('err').includes('\x1b'));
   }
+});
+
+test('ReadlineInput setStyle applies a new theme without replacing the input', async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let written = '';
+  output.on('data', (chunk: Buffer) => {
+    written += chunk.toString();
+  });
+
+  const readline = new ReadlineInput(
+    input as unknown as NodeJS.ReadStream,
+    output as unknown as NodeJS.WriteStream,
+    createStyle({ isTTY: true }, {}, 'hush'),
+  );
+  const dark = createStyle({ isTTY: true }, {}, 'dark');
+  readline.setStyle(dark);
+  readline.setStyle(createStyle({ isTTY: true }, {}, 'plain'));
+  input.write('still here\n');
+  assert.equal(await readline.next(), 'still here');
+  readline.close();
+  assert.ok(!written.includes('\x1b['));
 });
 
 test('theme config defaults to hush, validates names, and saves with the config', async (t) => {
