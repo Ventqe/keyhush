@@ -51,6 +51,12 @@ Project memory
   If KEYHUSH.md exists in this folder or a parent folder, keyhush reads it and
   adds it as context for chat and pipe mode. Use /memory and /memory init in chat.
 
+Multi-model chat commands
+  /compare [question]  Ask 2 models the same question (set pair: /compare a | b)
+  /duo <task>          One model writes, a second checks (set pair: /duo writer | checker)
+  /swarm <task>        3+ models answer in parallel; one merges. Shows the cost estimate first
+  /undo                Remove your last message and reply from conversation history
+
 Providers
   openai, anthropic, gemini, groq, openrouter, ollama, custom
 
@@ -60,7 +66,7 @@ Environment
   KEYHUSH_CUSTOM_API_KEY       Key for a custom endpoint (optional)
   KEYHUSH_CONFIG_DIR           Config folder (refused if it is inside a Git repo)
 
-Inside chat, type /help for commands, including /memory, /image and /cost.
+Inside chat, type /help for commands, including /compare, /duo, /swarm, /undo, /memory, /image and /cost.
 `;
 }
 
