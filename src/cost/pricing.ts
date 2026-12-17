@@ -69,6 +69,61 @@ export const PRICING_TABLE: readonly PriceEntry[] = [
   { provider: 'cerebras', model: 'qwen-3.8-27b', inputPerMillion: 0.99, outputPerMillion: 1.49, currency: 'USD' },
   { provider: 'cerebras', model: 'gpt-oss-120b', inputPerMillion: 0.35, outputPerMillion: 0.75, currency: 'USD' },
 
+  // New cloud providers below. Prices checked on 2026-12-17 from official pricing pages.
+  // Alibaba Qwen (DashScope international, Singapore pay-as-you-go).
+  { provider: 'qwen', model: 'qwen4-max', inputPerMillion: 1.5, outputPerMillion: 4.5, currency: 'USD' },
+  { provider: 'qwen', model: 'qwen3.8-max', inputPerMillion: 2, outputPerMillion: 6, currency: 'USD' },
+
+  // Perplexity Orchestrator API.
+  { provider: 'perplexity', model: 'perplexity/sonar', inputPerMillion: 0.25, outputPerMillion: 2.5, currency: 'USD' },
+  { provider: 'perplexity', model: 'perplexity/hydra-1-flash', inputPerMillion: 0.15, outputPerMillion: 0.5, currency: 'USD' },
+
+  // Cohere. Command A+ has no published paid per-token price (free trial keys and
+  // contact sales for production), so its default reports unknown pricing in /cost.
+  { provider: 'cohere', model: 'command-a-03-2025', inputPerMillion: 2.5, outputPerMillion: 10, currency: 'USD' },
+  { provider: 'cohere', model: 'command-r7b-12-2024', inputPerMillion: 0.0375, outputPerMillion: 0.15, currency: 'USD' },
+
+  // Fireworks AI standard serverless tier.
+  { provider: 'fireworks', model: 'accounts/fireworks/models/glm-5p3-flash', inputPerMillion: 0.15, outputPerMillion: 0.5, currency: 'USD' },
+  { provider: 'fireworks', model: 'accounts/fireworks/models/deepseek-v4p1-flash-1017', inputPerMillion: 0.3, outputPerMillion: 1.2, currency: 'USD' },
+
+  // DeepInfra standard tier.
+  { provider: 'deepinfra', model: 'deepseek-ai/DeepSeek-V4-Flash-0731', inputPerMillion: 0.06, outputPerMillion: 0.18, currency: 'USD' },
+
+  // Novita AI pay-as-you-go.
+  { provider: 'novita', model: 'deepseek/deepseek-v4.1-flash', inputPerMillion: 0.3, outputPerMillion: 1.2, currency: 'USD' },
+
+  // Hyperbolic pay-as-you-go.
+  { provider: 'hyperbolic', model: 'glm-5.3-flash', inputPerMillion: 0.15, outputPerMillion: 0.5, currency: 'USD' },
+  { provider: 'hyperbolic', model: 'deepseek-v4.1-flash', inputPerMillion: 0.3, outputPerMillion: 1.2, currency: 'USD' },
+
+  // SambaNova Cloud developer tier.
+  { provider: 'sambanova', model: 'MiniMax-M3.1-Flash', inputPerMillion: 0.3, outputPerMillion: 1.2, currency: 'USD' },
+  { provider: 'sambanova', model: 'GLM-5.3', inputPerMillion: 2.8, outputPerMillion: 8.8, currency: 'USD' },
+  { provider: 'sambanova', model: 'gpt-oss-120b', inputPerMillion: 0.22, outputPerMillion: 0.59, currency: 'USD' },
+
+  // NVIDIA NIM hosted endpoints: free to prototype with rate limits; no published
+  // per-token price. Production use needs NVIDIA AI Enterprise.
+  { provider: 'nvidia', model: 'nvidia/nemotron-3-ultra-550b-a55b', inputPerMillion: 0, outputPerMillion: 0, currency: 'USD', note: 'Free hosted prototyping; production needs NVIDIA AI Enterprise' },
+  { provider: 'nvidia', model: 'nvidia/nemotron-3.5-lightning-30b-a3b', inputPerMillion: 0, outputPerMillion: 0, currency: 'USD', note: 'Free hosted prototyping; production needs NVIDIA AI Enterprise' },
+
+  // Z.ai pay-as-you-go.
+  { provider: 'zai', model: 'glm-5.4', inputPerMillion: 1.4, outputPerMillion: 4.4, currency: 'USD' },
+  { provider: 'zai', model: 'glm-5.3-flash', inputPerMillion: 0.15, outputPerMillion: 0.5, currency: 'USD' },
+  { provider: 'zai', model: 'glm-5.3', inputPerMillion: 1.4, outputPerMillion: 4.4, currency: 'USD' },
+
+  // Moonshot AI standard pay-as-you-go.
+  { provider: 'moonshot', model: 'kimi-k3.1-pro', inputPerMillion: 2, outputPerMillion: 10, currency: 'USD' },
+  { provider: 'moonshot', model: 'kimi-k3', inputPerMillion: 3, outputPerMillion: 15, currency: 'USD' },
+
+  // MiniMax pay-as-you-go.
+  { provider: 'minimax', model: 'MiniMax-M4', inputPerMillion: 0.8, outputPerMillion: 3.1, currency: 'USD' },
+  { provider: 'minimax', model: 'MiniMax-M3.1-Flash', inputPerMillion: 0.15, outputPerMillion: 0.6, currency: 'USD' },
+
+  // SiliconFlow international pay-as-you-go.
+  { provider: 'siliconflow', model: 'deepseek-ai/DeepSeek-V4-Flash', inputPerMillion: 0.13, outputPerMillion: 0.28, currency: 'USD' },
+  { provider: 'siliconflow', model: 'deepseek-ai/DeepSeek-V4.1-Flash', inputPerMillion: 0.15, outputPerMillion: 0.6, currency: 'USD' },
+
   // Add your own rows here. Prices are per 1 million tokens. Example GBP row:
   // { provider: 'openai', model: 'gpt-6', inputPerMillion: 1.0, outputPerMillion: 8.0, currency: 'GBP' },
 ];

@@ -256,7 +256,7 @@ async function fetchModelsJson(
 }
 
 const NON_CHAT_MODEL =
-  /(?:^|[/_.-])(?:embed|embedding|embeddings|rerank|reranker|moderation|whisper|tts|transcribe|transcription|speech|audio|image|images|imagine|video|voice|dall-e|flux|sdxl|stable-diffusion|clip|bge)(?:$|[/_.-])/i;
+  /(?:^|[/_.-])(?:embed(?:ding|dings|qa)?|rerank(?:er)?|moderation|whisper|tts|transcribe|transcription|speech|audio|image|images|imagine|video|voice|dall-e|flux|sdxl|stable-diffusion|clip|bge|ocr|guard|safety)(?:$|[/_.-])/i;
 
 function stringList(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -284,7 +284,14 @@ export function parseOpenAiStyleModels(json: unknown, options: CompatParseOption
     if (isRecord(entry.capabilities) && entry.capabilities.completion_chat === false) continue;
     seen.add(id);
     const model: ModelInfo = { id };
-    const label = typeof entry.name === 'string' ? entry.name.trim() : typeof entry.display_name === 'string' ? entry.display_name.trim() : '';
+    const label =
+      typeof entry.name === 'string'
+        ? entry.name.trim()
+        : typeof entry.display_name === 'string'
+          ? entry.display_name.trim()
+          : typeof entry.title === 'string'
+            ? entry.title.trim()
+            : '';
     if (label) model.label = label;
     if (options.keepAliases === true) {
       const aliases = stringList(entry.aliases);
@@ -322,6 +329,81 @@ export function parseOpenRouterModels(json: unknown): ModelInfo[] {
 
     const model: ModelInfo = { id, free };
     if (typeof entry.name === 'string' && entry.name.trim()) model.label = entry.name.trim();
+    models.push(model);
+  }
+  return models;
+}
+
+/**
+ * Parse Fireworks AI's documented Gateway model list:
+ * GET https://api.fireworks.ai/v1/accounts/fireworks/models
+ * Returns { models: [{ name, displayName, supportsServerless, ... }] }.
+ * Checked 2026-12-17. Model ids are full resource names such as
+ * accounts/fireworks/models/glm-5p3-flash.
+ */
+export function parseFireworksModels(json: unknown): ModelInfo[] {
+  if (!isRecord(json) || !(Array.isArray(json.models) || Array.isArray(json.data))) {
+    throw new ProviderError('Fireworks AI returned a model list in an unexpected format.', { kind: 'stream' });
+  }
+  const list = Array.isArray(json.models) ? json.models : (json.data as unknown[]);
+  const seen = new Set<string>();
+  const models: ModelInfo[] = [];
+  for (const entry of list) {
+    if (!isRecord(entry)) continue;
+    if (entry.supportsServerless === false) continue;
+    const rawId = typeof entry.name === 'string' ? entry.name : typeof entry.id === 'string' ? entry.id : '';
+    const id = rawId.trim();
+    if (!id || seen.has(id) || NON_CHAT_MODEL.test(id)) continue;
+    seen.add(id);
+    const model: ModelInfo = { id };
+    const label = typeof entry.displayName === 'string' ? entry.displayName.trim() : '';
+    if (label) model.label = label;
+    models.push(model);
+  }
+  return models;
+}
+
+/**
+ * Parse Alibaba Qwen / DashScope's documented model list:
+ * GET https://dashscope-intl.aliyuncs.com/api/v1/models
+ * Returns { output: { models: [{ model, name, inference_metadata, ... }] } }.
+ * Also accepts an OpenAI-style { data: [] } list. Checked 2026-12-17.
+ */
+export function parseQwenModels(json: unknown): ModelInfo[] {
+  if (!isRecord(json)) {
+    throw new ProviderError('Alibaba Qwen returned a model list in an unexpected format.', { kind: 'stream' });
+  }
+  const list = isRecord(json.output) && Array.isArray(json.output.models)
+    ? json.output.models
+    : Array.isArray(json.data)
+      ? json.data
+      : null;
+  if (!list) {
+    throw new ProviderError('Alibaba Qwen returned a model list in an unexpected format.', { kind: 'stream' });
+  }
+  const seen = new Set<string>();
+  const models: ModelInfo[] = [];
+  for (const entry of list) {
+    if (!isRecord(entry)) continue;
+    const rawId = typeof entry.model === 'string' ? entry.model : typeof entry.id === 'string' ? entry.id : '';
+    const id = rawId.trim();
+    if (!id || seen.has(id) || NON_CHAT_MODEL.test(id)) continue;
+    // Drop models that explicitly produce something other than text (image, video, audio).
+    if (isRecord(entry.inference_metadata)) {
+      const out = entry.inference_metadata.response_modality;
+      if (Array.isArray(out) && out.length > 0 && !out.some((item) => typeof item === 'string' && item.toLowerCase() === 'text')) {
+        continue;
+      }
+    }
+    seen.add(id);
+    const model: ModelInfo = { id };
+    const label =
+      typeof entry.name === 'string'
+        ? entry.name.trim()
+        : typeof entry.display_name === 'string'
+          ? entry.display_name.trim()
+          : '';
+    if (label) model.label = label;
     models.push(model);
   }
   return models;
@@ -365,6 +447,100 @@ export function createTogetherProvider(fetchImpl: FetchLike): Provider {
 export function createCerebrasProvider(fetchImpl: FetchLike): Provider {
   return makeCompatProvider(fetchImpl, 'cerebras', {
     includeStreamOptions: true,
+    parse: { filterNonChat: true },
+  });
+}
+
+export function createQwenProvider(fetchImpl: FetchLike): Provider {
+  // DashScope has no documented OpenAI-style /models path; its model list lives
+  // at /api/v1/models on the same host and returns { output: { models: [] } }.
+  return makeCompatProvider(fetchImpl, 'qwen', {
+    includeStreamOptions: true,
+    modelsUrl: 'https://dashscope-intl.aliyuncs.com/api/v1/models',
+    parseModels: parseQwenModels,
+  });
+}
+
+export function createPerplexityProvider(fetchImpl: FetchLike): Provider {
+  // Perplexity Orchestrator is OpenAI-compatible and documents stream_options.include_usage.
+  return makeCompatProvider(fetchImpl, 'perplexity', {
+    includeStreamOptions: true,
+    parse: { filterNonChat: true },
+  });
+}
+
+export function createFireworksProvider(fetchImpl: FetchLike): Provider {
+  // Chat uses /inference/v1; the documented model list is the Gateway list under /v1.
+  return makeCompatProvider(fetchImpl, 'fireworks', {
+    includeStreamOptions: true,
+    modelsUrl: 'https://api.fireworks.ai/v1/accounts/fireworks/models?filter=supports_serverless%3Dtrue&pageSize=200',
+    parseModels: parseFireworksModels,
+  });
+}
+
+export function createDeepInfraProvider(fetchImpl: FetchLike): Provider {
+  return makeCompatProvider(fetchImpl, 'deepinfra', {
+    includeStreamOptions: true,
+    parse: { filterNonChat: true },
+  });
+}
+
+export function createNovitaProvider(fetchImpl: FetchLike): Provider {
+  return makeCompatProvider(fetchImpl, 'novita', {
+    includeStreamOptions: true,
+    parse: { filterNonChat: true },
+  });
+}
+
+export function createHyperbolicProvider(fetchImpl: FetchLike): Provider {
+  return makeCompatProvider(fetchImpl, 'hyperbolic', {
+    includeStreamOptions: true,
+    parse: { filterNonChat: true },
+  });
+}
+
+export function createSambaNovaProvider(fetchImpl: FetchLike): Provider {
+  return makeCompatProvider(fetchImpl, 'sambanova', {
+    includeStreamOptions: true,
+    parse: { filterNonChat: true },
+  });
+}
+
+export function createNvidiaProvider(fetchImpl: FetchLike): Provider {
+  // stream_options is only documented per model on hosted NIM; leave it out.
+  return makeCompatProvider(fetchImpl, 'nvidia', {
+    includeStreamOptions: false,
+    parse: { filterNonChat: true },
+  });
+}
+
+export function createZaiProvider(fetchImpl: FetchLike): Provider {
+  // Z.ai documents that usage returns in the last chunk by default; no stream_options.
+  return makeCompatProvider(fetchImpl, 'zai', {
+    includeStreamOptions: false,
+    parse: { filterNonChat: true },
+  });
+}
+
+export function createMoonshotProvider(fetchImpl: FetchLike): Provider {
+  return makeCompatProvider(fetchImpl, 'moonshot', {
+    includeStreamOptions: true,
+    parse: { filterNonChat: true },
+  });
+}
+
+export function createMiniMaxProvider(fetchImpl: FetchLike): Provider {
+  return makeCompatProvider(fetchImpl, 'minimax', {
+    includeStreamOptions: true,
+    parse: { filterNonChat: true },
+  });
+}
+
+export function createSiliconFlowProvider(fetchImpl: FetchLike): Provider {
+  // SiliconFlow filters chat models with ?sub_type=chat. stream_options is not documented.
+  return makeCompatProvider(fetchImpl, 'siliconflow', {
+    includeStreamOptions: false,
+    modelsUrl: 'models?sub_type=chat',
     parse: { filterNonChat: true },
   });
 }
@@ -421,7 +597,15 @@ function messageLabel(id: ProviderId): string {
 function makeCompatProvider(
   fetchImpl: FetchLike,
   id: ProviderId,
-  options: { includeStreamOptions: boolean; local?: boolean; parse?: CompatParseOptions },
+  options: {
+    includeStreamOptions: boolean;
+    local?: boolean;
+    parse?: CompatParseOptions;
+    /** Override the model-list URL (absolute) or path relative to the base URL. */
+    modelsUrl?: string;
+    /** Custom parser for the model-list response. */
+    parseModels?: (json: unknown) => ModelInfo[];
+  },
 ): Provider {
   const label = messageLabel(id);
   const config: CompatConfig = {
@@ -451,8 +635,13 @@ function makeCompatProvider(
           hint: 'Run `keyhush init` and choose Custom endpoint.',
         });
       }
-      const json = await fetchModelsJson(config, base, fetchImpl, joinUrl(base, 'models'), apiKey, request.signal);
-      return parseOpenAiStyleModels(json, parse);
+      const modelListUrl = options.modelsUrl
+        ? /^https?:\/\//.test(options.modelsUrl)
+          ? options.modelsUrl
+          : joinUrl(base, options.modelsUrl)
+        : joinUrl(base, 'models');
+      const json = await fetchModelsJson(config, base, fetchImpl, modelListUrl, apiKey, request.signal);
+      return options.parseModels ? options.parseModels(json) : parseOpenAiStyleModels(json, parse);
     },
   };
 }
