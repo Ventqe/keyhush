@@ -17,7 +17,7 @@ It runs on Windows, macOS and Linux, with Node.js 20.3+ and Git.
 </p>
 
 <p align="center">
-  <a href="https://ventqe.github.io/keyhush/"><strong>Website</strong></a> ·
+  <a href="https://keyhush.null30627.workers.dev"><strong>Website</strong></a> ·
   <a href="#use-it-from-your-phone"><strong>Phone</strong></a> ·
   <a href="#free-ways-to-use-it"><strong>Free ways</strong></a> ·
   <a href="#privacy-and-security"><strong>Security</strong></a> ·
@@ -510,7 +510,7 @@ src/security/            masking, Secret wrapper, redaction
 src/serve/               phone web server, pairing and sessions, built-in QR, page assets
 src/ui/                  terminal prompts, line input, colors
 test/                    unit tests with fake keys and mocked HTTP
-scripts/                 test runner, secret scanner, hook installer
+scripts/                 test runner, secrets scanner, hook installer
 assets/                  mascot and README images
 .githooks/pre-push       pre-push secret scan
 ```
