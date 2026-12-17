@@ -17,6 +17,7 @@ export const SLASH_COMMANDS: readonly string[] = [
   '/clear',
   '/compare',
   '/cost',
+  '/doctor',
   '/duo',
   '/exit',
   '/help',
@@ -34,12 +35,19 @@ export const SLASH_COMMANDS: readonly string[] = [
 
 const PROVIDER_OPTIONS: readonly string[] = [
   'anthropic',
+  'cerebras',
   'custom',
+  'deepseek',
   'gemini',
   'groq',
+  'llamacpp',
+  'lmstudio',
+  'mistral',
   'ollama',
   'openai',
   'openrouter',
+  'together',
+  'xai',
 ];
 
 const THEME_OPTIONS: readonly string[] = ['hush', 'dark', 'light', 'plain', 'contrast'];

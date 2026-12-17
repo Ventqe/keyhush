@@ -6,7 +6,14 @@ export const PROVIDER_IDS: readonly ProviderId[] = [
   'gemini',
   'groq',
   'openrouter',
+  'deepseek',
+  'mistral',
+  'xai',
+  'together',
+  'cerebras',
   'ollama',
+  'lmstudio',
+  'llamacpp',
   'custom',
 ];
 
@@ -21,7 +28,7 @@ export interface ProviderMeta {
   keyOptional: boolean;
   /** Environment variables checked in order. Never includes unrelated provider names. */
   apiKeyEnvVars: readonly string[];
-  /** Verified default model as of 2026-12-16. Ollama/custom have none. */
+  /** Verified default model as of 2026-12-17. Local servers and custom have none. */
   defaultModel?: string;
   /** Fixed endpoint for built-in providers. Custom endpoints use config.customBaseUrl. */
   baseUrl?: string;
@@ -95,6 +102,71 @@ export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
     docsUrl: 'https://openrouter.ai/docs/api_reference/models',
     keysUrl: 'https://openrouter.ai/settings/keys',
   },
+  deepseek: {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    access: 'key required · paid API',
+    description: 'DeepSeek models through the OpenAI-compatible DeepSeek API.',
+    requiresKey: true,
+    keyOptional: false,
+    apiKeyEnvVars: ['KEYHUSH_DEEPSEEK_API_KEY', 'DEEPSEEK_API_KEY'],
+    defaultModel: 'deepseek-flash',
+    baseUrl: 'https://api.deepseek.com',
+    docsUrl: 'https://api-docs.deepseek.com/quick_start/pricing',
+    keysUrl: 'https://platform.deepseek.com/api_keys',
+  },
+  mistral: {
+    id: 'mistral',
+    label: 'Mistral',
+    access: 'key required · paid API',
+    description: 'Mistral models through the La Plateforme OpenAI-compatible API.',
+    requiresKey: true,
+    keyOptional: false,
+    apiKeyEnvVars: ['KEYHUSH_MISTRAL_API_KEY', 'MISTRAL_API_KEY'],
+    defaultModel: 'mistral-small-latest',
+    baseUrl: 'https://api.mistral.ai/v1',
+    docsUrl: 'https://docs.mistral.ai/inference/pricing',
+    keysUrl: 'https://console.mistral.ai/api-keys/',
+  },
+  xai: {
+    id: 'xai',
+    label: 'xAI (Grok)',
+    access: 'key required · paid API',
+    description: 'Grok models through xAI’s OpenAI-compatible API.',
+    requiresKey: true,
+    keyOptional: false,
+    apiKeyEnvVars: ['KEYHUSH_XAI_API_KEY', 'XAI_API_KEY'],
+    defaultModel: 'grok-4.7',
+    baseUrl: 'https://api.x.ai/v1',
+    docsUrl: 'https://docs.x.ai/developers/models',
+    keysUrl: 'https://console.x.ai/',
+  },
+  together: {
+    id: 'together',
+    label: 'Together AI',
+    access: 'key required · paid API',
+    description: 'Open models through Together AI’s OpenAI-compatible API.',
+    requiresKey: true,
+    keyOptional: false,
+    apiKeyEnvVars: ['KEYHUSH_TOGETHER_API_KEY', 'TOGETHER_API_KEY'],
+    defaultModel: 'MiniMaxAI/MiniMax-M3.1-Flash',
+    baseUrl: 'https://api.together.ai/v1',
+    docsUrl: 'https://docs.together.ai/docs/serverless/models',
+    keysUrl: 'https://api.together.ai/settings/api-keys',
+  },
+  cerebras: {
+    id: 'cerebras',
+    label: 'Cerebras',
+    access: 'key required · paid API · trial credits',
+    description: 'Very fast open models through Cerebras Inference’s OpenAI-compatible API.',
+    requiresKey: true,
+    keyOptional: false,
+    apiKeyEnvVars: ['KEYHUSH_CEREBRAS_API_KEY', 'CEREBRAS_API_KEY'],
+    defaultModel: 'qwen-3.8-27b',
+    baseUrl: 'https://api.cerebras.ai/v1',
+    docsUrl: 'https://inference-docs.cerebras.ai/models/overview',
+    keysUrl: 'https://cloud.cerebras.ai/',
+  },
   ollama: {
     id: 'ollama',
     label: 'Ollama (local)',
@@ -105,6 +177,28 @@ export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
     apiKeyEnvVars: [],
     baseUrl: 'http://localhost:11434',
     docsUrl: 'https://docs.ollama.com/api/chat',
+  },
+  lmstudio: {
+    id: 'lmstudio',
+    label: 'LM Studio (local)',
+    access: 'no key · runs on your computer',
+    description: 'Local models through LM Studio’s OpenAI-compatible server at http://localhost:1234/v1.',
+    requiresKey: false,
+    keyOptional: false,
+    apiKeyEnvVars: [],
+    baseUrl: 'http://localhost:1234/v1',
+    docsUrl: 'https://lmstudio.ai/docs/developer/openai-compat',
+  },
+  llamacpp: {
+    id: 'llamacpp',
+    label: 'llama.cpp (local)',
+    access: 'no key · runs on your computer',
+    description: 'Local models through llama.cpp server’s OpenAI-compatible API at http://localhost:8080/v1.',
+    requiresKey: false,
+    keyOptional: false,
+    apiKeyEnvVars: [],
+    baseUrl: 'http://localhost:8080/v1',
+    docsUrl: 'https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md',
   },
   custom: {
     id: 'custom',
@@ -120,6 +214,13 @@ export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
 
 export const OLLAMA_BASE_URL = 'http://localhost:11434';
 
+/** Local providers that run on this PC and take no API key. */
+export const LOCAL_PROVIDER_IDS: readonly ProviderId[] = ['ollama', 'lmstudio', 'llamacpp'];
+
+export function isLocalProvider(id: ProviderId): boolean {
+  return LOCAL_PROVIDER_IDS.includes(id);
+}
+
 export function isProviderId(value: string): value is ProviderId {
   return (PROVIDER_IDS as readonly string[]).includes(value);
 }
@@ -130,6 +231,16 @@ const PROVIDER_ALIASES: Record<string, ProviderId> = {
   local: 'ollama',
   'openai-compatible': 'custom',
   openai_compatible: 'custom',
+  grok: 'xai',
+  'x-ai': 'xai',
+  together_ai: 'together',
+  'together-ai': 'together',
+  lm_studio: 'lmstudio',
+  'lm-studio': 'lmstudio',
+  'llama.cpp': 'llamacpp',
+  'llama-cpp': 'llamacpp',
+  llama_cpp: 'llamacpp',
+  llama: 'llamacpp',
 };
 
 /** Accept a provider id (case-insensitive) or a small set of friendly aliases. */

@@ -54,6 +54,8 @@ answers in its own words.
   Default model: `openai/gpt-oss-120b`.
 - **Ollama (local).** Free, no key. Runs on your computer. Pull a model first,
   for example `ollama pull gemma4`.
+- **LM Studio or llama.cpp (local).** Free, no key. Start the local server and
+  keyhush lists the model it serves.
 
 OpenRouter's free models and Gemini's free tier work too. See
 [Free ways to use it](#free-ways-to-use-it).
@@ -66,7 +68,8 @@ npx github:Ventqe/keyhush init
 
 **3. Paste your hidden key.** Choose your provider, then paste the key when asked.
 Input is hidden. keyhush saves the key in your OS keychain and remembers your
-choice. With Ollama, there is no key to paste.
+choice. With a local provider (Ollama, LM Studio or llama.cpp), there is no key
+to paste.
 
 Then start chatting:
 
@@ -77,7 +80,7 @@ npx github:Ventqe/keyhush
 If you run `keyhush` in a terminal with no config yet, setup starts on its own.
 In a pipe, it stops and tells you to run `keyhush init`.
 
-> **Release status:** v0.5.0 is on GitHub, not on npm yet. Use
+> **Release status:** v0.6.0 is on GitHub, not on npm yet. Use
 > `npx github:Ventqe/keyhush` (npm builds it on first run). After the owner
 > publishes to npm, `npx keyhush` and `npm install -g keyhush` will work too.
 
@@ -190,6 +193,13 @@ The phone page does not have `/memory`, `/image`, `/cost`, `/theme`, `/compare`,
 | OpenRouter | Free models (`:free` variants and `openrouter/free`) | Yes, free signup | `/models` lists free chat models by default. `/models all` shows paid ones too |
 | Google Gemini | Free tier available | Yes, free signup | On the free tier, content may be used to improve Google products |
 | Ollama (local) | Free, no key | No | Runs on your computer at `http://localhost:11434`. Pull a model first, for example `ollama pull gemma4` |
+| LM Studio (local) | Free, no key | No | Runs on your computer at `http://localhost:1234/v1`. Start the server in LM Studio's Developer tab (`lms server start`) |
+| llama.cpp (local) | Free, no key | No | Runs on your computer at `http://localhost:8080/v1` by default. Recent llama.cpp builds listen on port 9931, so start with `--port 8080` or use Custom endpoint |
+| Together AI | One free model listed (`Prism-ML/Ternary-Bonsai-27B`) | Yes, paid API (account activation needed) | Default: `MiniMaxAI/MiniMax-M3.1-Flash`. Other models are paid |
+| Cerebras | $5 trial credits (payment method needed) | Yes, paid API after the trial | Default: `qwen-3.8-27b`. Trial credits expire after 30 days |
+| DeepSeek | No free tier verified | Yes, paid API | Default: `deepseek-flash`. Peak prices; off-peak is half |
+| Mistral | No free tier verified | Yes, paid API | Default: `mistral-small-latest` |
+| xAI (Grok) | No free tier verified | Yes, paid API | Default: `grok-4.7` |
 | OpenAI | No free tier verified | Yes, paid API | Default: `gpt-6-luna` |
 | Anthropic | No free tier | Yes, paid API | Default: `claude-haiku-5-5` |
 | Custom endpoint | Depends on the endpoint | Optional | Any OpenAI-compatible URL. HTTPS, or HTTP on loopback |
@@ -202,7 +212,7 @@ change the model with `/model`.
 Free tiers change. Check the provider's docs before you rely on one. Use
 `/models` to see what your key can access today.
 
-## What you can do today (v0.5.0)
+## What you can do today (v0.6.0)
 
 Simple by default. Start with `keyhush init`, then `keyhush`, and chat. The rest
 is there when you want it.
@@ -213,6 +223,11 @@ look with `/theme hush`, `/theme dark`, `/theme light`, `/theme plain` or
 `/theme contrast`. The default is hush teal. Screen reader mode skips the banner
 and input box and prints plain text; see [Accessibility](#accessibility).
 
+v0.6.0 adds more providers (DeepSeek, Mistral, xAI, Together AI, Cerebras,
+LM Studio and llama.cpp), a first-run masked key scan, and `/doctor` for quick
+troubleshooting. The default first-run flow stays simple: choose a provider,
+paste a hidden key when the provider needs one, pick a model, and chat.
+
 From the shell:
 
 | Command | What it does |
@@ -222,7 +237,7 @@ From the shell:
 | `keyhush "<prompt>"` | One-shot: send one prompt, stream the reply to stdout, then exit. Does not start the chat screen |
 | `git diff \| keyhush "review this"` | One-shot with piped stdin: send the piped text plus the prompt |
 | `echo "explain this" \| keyhush` | One-shot with piped stdin only: send the piped text as the prompt |
-| `keyhush init`, `keyhush login` | Guided setup: provider, hidden key input, model |
+| `keyhush init`, `keyhush login` | Guided setup: shows saved keys masked (env and keychain), then provider, hidden key input, model. Add `--skip-scan` (or set `KEYHUSH_SKIP_KEY_SCAN=1`) to skip the saved-key scan |
 | `keyhush logout [provider]`, `keyhush forget [provider]` | Remove a saved key from the OS keychain and the fallback file. Default is the active provider. It does not unset environment variables; it names any variable that is still set |
 | `keyhush serve [--lan] [--port N] [--host ADDR] [--accessible]` | Start the phone chat page on this PC. This PC only by default. `--accessible` prints plain pairing messages without a QR code or colour. See [Use it from your phone](#use-it-from-your-phone) |
 | `keyhush --version`, `keyhush -v`, `keyhush version` | Print the version |
@@ -233,9 +248,10 @@ Inside chat:
 | Command | What it does |
 | --- | --- |
 | `/help` | Show the command list (a plain list with no padded columns in screen reader mode) |
-| `/provider [name]` | List providers and their saved state, or switch provider. Conversation history is kept |
+| `/doctor` | Check keyhush (version, Node.js version, config health) and each configured provider (key present, reachable, model valid). Prints a short pass/fail line per check with a next step when something fails |
+| `/provider [name]` | List providers and their saved state, or switch provider. Conversation history is kept. New cloud providers list models to pick from; LM Studio and llama.cpp pick from the running local server like Ollama |
 | `/model [id]` | Show the current model, or set one for this provider. The model is remembered per provider |
-| `/models [all]` | List models. OpenRouter shows free models by default; `/models all` shows paid ones too. Ollama lists installed local models |
+| `/models [all]` | List models. OpenRouter shows free models by default; `/models all` shows paid ones too. DeepSeek, Mistral, xAI, Together AI and Cerebras list chat models. Ollama, LM Studio and llama.cpp list local models from the running server |
 | `/status` | Show provider, model, theme, screen reader mode, masked key and its source, endpoint, history size, and the loaded memory file (for example `KEYHUSH.md`) |
 | `/theme [name]` | List themes or switch between `hush`, `dark`, `light`, `plain` and `contrast`. `contrast` is a high contrast theme for dark and light terminals (alias `high-contrast`). Saved in your config |
 | `/a11y [on\|off]` | Show screen reader mode status, or turn it on or off. Saved in your config. `--accessible` or `KEYHUSH_ACCESSIBLE=1` also turns it on |
@@ -266,9 +282,44 @@ Inside chat:
   `printf 'Explain rust ownership\n/exit\n' | keyhush chat`. A bare `keyhush`
   with piped stdin is one-shot mode instead. See the next section.
 
-These are all the slash commands today, including `/theme`, `/a11y`, `/memory`,
-`/image`, `/cost`, `/compare`, `/duo`, `/swarm` and `/undo`. `/agent`, `/file`
-and the rest are still planned; see [Coming next](#coming-next).
+These are all the slash commands today, including `/doctor`, `/theme`, `/a11y`,
+`/memory`, `/image`, `/cost`, `/compare`, `/duo`, `/swarm` and `/undo`.
+`/agent`, `/file` and the rest are still planned; see
+[Coming next](#coming-next).
+
+### First-run masked key scan
+
+On first run, and every time `keyhush init` runs, keyhush checks whether keys
+are already saved in environment variables, the OS keychain or the owner-only
+fallback file. It shows each one masked, for example `sk-...4f2a` (never the
+full key) and where it came from, so you know what is set up before you choose
+a provider. Local providers (Ollama, LM Studio, llama.cpp) use no key and are
+not listed.
+
+- Skip the scan with `keyhush init --skip-scan`, `keyhush --skip-scan`, or
+  `KEYHUSH_SKIP_KEY_SCAN=1`.
+- In chat, the scan shows once after you upgrade, then remembers that in
+  `config.json` (`keyScanShown`).
+- Screen reader mode and `NO_COLOR` are respected: the scan prints plain lines
+  with no colour or box drawing.
+- A locked or missing keychain is reported in plain words without printing any
+  key value.
+
+### `/doctor`
+
+Run `/doctor` in chat when something is not working:
+
+- Checks the keyhush version, the Node.js version (20.3 or newer is needed) and
+  the config file health (valid config, active provider and model, custom base
+  URL when needed).
+- Checks each configured provider: the active provider, any provider with a
+  saved or environment key, and local providers with a saved model. For each one
+  it checks that the key is present (shown masked), that the provider is
+  reachable (a model-list request), and that the chosen model is valid
+  (including provider aliases).
+- Prints one short pass or fail line per check. A failing line says what went
+  wrong and what to do next, using the same plain-language errors as the rest
+  of keyhush.
 
 ### Pipe and one-shot mode
 
@@ -321,7 +372,8 @@ can see images.
   The limit is 5 MB per image. Missing files, folders, other file types and large
   files get a clear error.
 - Vision works with OpenAI, Anthropic, Google Gemini, OpenRouter, Ollama and
-  custom OpenAI-compatible endpoints. Groq does not support images in keyhush
+  custom OpenAI-compatible endpoints. Groq and other providers do not support
+  images in keyhush
   yet and gives a friendly error before you attach one.
 - keyhush shows the file name and size and tells you it is attached. Send your
   next message to include it. `/clear` removes the attached image as well as the
@@ -352,8 +404,10 @@ Prices are rough estimates, not live billing.
 - Token counts come from the provider when it reports them. Otherwise keyhush
   estimates them from text length and labels them as estimates.
 - When a model is not in the price table, keyhush says the cost is unknown
-  instead of guessing. Free OpenRouter `:free` models and local Ollama models
-  show as free.
+  instead of guessing. Free OpenRouter `:free` models and local models (Ollama,
+  LM Studio, llama.cpp) show as free (0 cost). The table now includes common
+  DeepSeek, Mistral, xAI, Together AI and Cerebras models checked on 2026-12-17;
+  other models from those providers say pricing is unknown.
 - A cap is a guard rail, not a bill. Providers may change prices, cache tokens
   or charge for extras. Check your provider dashboard for real costs.
 
@@ -365,7 +419,7 @@ later messages. Name a model as `provider:model` to use another provider, or
 give just a model ID to use the current provider. A model must be set up first
 (a saved model, and a key where the provider needs one); otherwise keyhush
 stops with a clear error before sending. Custom endpoints also need their base
-URL; Ollama needs no key.
+URL; local providers (Ollama, LM Studio, llama.cpp) need no key.
 
 **`/compare`** sends the same question to two models at once.
 
@@ -481,9 +535,10 @@ In screen reader mode keyhush:
 - emits no ANSI escape codes, skips the welcome banner, box drawing and tables,
   uses plain labels instead of padded columns and box characters, shows `/help`
   as a clean list, and wraps replies to the terminal width.
-- applies this to chat replies, `/compare`, `/duo`, `/swarm`, errors, cost cap
-  warnings and `keyhush serve` pairing messages. One-shot/pipe mode uses plain
-  output when the flag or environment variable is set.
+- applies this to chat replies, `/compare`, `/duo`, `/swarm`, `/doctor`, the
+  first-run key scan, errors, cost cap warnings and `keyhush serve` pairing
+  messages. One-shot/pipe mode uses plain output when the flag or environment
+  variable is set.
 - uses plain-language errors (see below).
 - `TERM=dumb` skips spinner animations automatically, with or without screen
   reader mode.
@@ -520,13 +575,13 @@ Every user-facing error says what went wrong and the next step in the same
 short message, in simple English. Raw JSON, stack traces and raw provider codes
 are replaced with a readable sentence, optionally with cleaned detail after it.
 This covers a missing key, a rejected key, a model that was not found, a
-network failure, a rate limit, Ollama not running, and the spend cap being
-reached.
+network failure, a rate limit, a local server not running (Ollama, LM Studio or
+llama.cpp), and the spend cap being reached.
 
 ## Providers
 
 Default model IDs, endpoints and access labels follow official provider
-documentation checked on **2026-12-16**. Providers change models, prices and
+documentation checked on **2026-12-17**. Providers change models, prices and
 limits often. Use `/models` to see what your key can access today, and read the
 linked docs before you rely on a free tier.
 
@@ -537,7 +592,14 @@ linked docs before you rely on a free tier.
 | Google Gemini | Key required. Free tier available. On the free tier, content may be used to improve Google products. | `gemini-3.5-flash-lite` | `GEMINI_API_KEY` | [Text generation](https://ai.google.dev/gemini-api/docs/text-generation?generate-content=true) |
 | Groq | Key required. Free plan with rate limits. | `openai/gpt-oss-120b` | `GROQ_API_KEY` | [Models](https://console.groq.com/docs/models) |
 | OpenRouter | Key required. Free models available, with rate limits. | `openrouter/free` | `OPENROUTER_API_KEY` | [Models API](https://openrouter.ai/docs/api_reference/models) |
+| DeepSeek | Key required. Paid API. No free tier verified. | `deepseek-flash` | `DEEPSEEK_API_KEY` | [Models and pricing](https://api-docs.deepseek.com/quick_start/pricing) |
+| Mistral | Key required. Paid API. No free tier verified. | `mistral-small-latest` | `MISTRAL_API_KEY` | [Pricing](https://docs.mistral.ai/inference/pricing) |
+| xAI (Grok) | Key required. Paid API. No free tier verified. | `grok-4.7` | `XAI_API_KEY` | [Models](https://docs.x.ai/developers/models) |
+| Together AI | Key required. Paid API. One free model listed (`Prism-ML/Ternary-Bonsai-27B`); account activation needed. | `MiniMaxAI/MiniMax-M3.1-Flash` | `TOGETHER_API_KEY` | [Available models](https://docs.together.ai/docs/serverless/models) |
+| Cerebras | Key required. Paid API. New accounts get $5 trial credits (payment method needed, expires after 30 days). | `qwen-3.8-27b` | `CEREBRAS_API_KEY` | [Model catalog](https://inference-docs.cerebras.ai/models/overview) |
 | Ollama (local) | No key. Runs on your computer at `http://localhost:11434`. | A model you pulled, for example `gemma4` | none | [Ollama API](https://docs.ollama.com/api/chat) |
+| LM Studio (local) | No key. Runs on your computer at `http://localhost:1234/v1`. | A model loaded in LM Studio | none | [OpenAI compatibility](https://lmstudio.ai/docs/developer/openai-compat) |
+| llama.cpp (local) | No key. Runs on your computer at `http://localhost:8080/v1` by default. | A model served by llama-server | none | [Server README](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) |
 | Custom endpoint | Key optional. Any OpenAI-compatible endpoint. HTTPS only, except HTTP on loopback. | Any model the endpoint lists or you type | `KEYHUSH_CUSTOM_API_KEY` | [Custom endpoints](#custom-endpoints) |
 
 How keys and defaults resolve:
@@ -545,19 +607,37 @@ How keys and defaults resolve:
 - Every cloud provider checks `KEYHUSH_<PROVIDER>_API_KEY` first (for example
   `KEYHUSH_GROQ_API_KEY`), then the standard env var in the table. A small set of
   aliases works in commands: `google` to `gemini`, `claude` to `anthropic`,
-  `local` to `ollama`, `openai-compatible` to `custom`.
+  `local` to `ollama`, `openai-compatible` to `custom`, `grok` to `xai`,
+  `together-ai` to `together`, `lm-studio` to `lmstudio`, and `llama.cpp` or
+  `llama-cpp` to `llamacpp`.
 - Custom endpoints check only `KEYHUSH_CUSTOM_API_KEY`. They never borrow
   `OPENAI_API_KEY` or another provider's variable.
 - OpenRouter's model catalog is public. keyhush fetches it without your key; the
   key is sent only for chat. A model counts as free only when its prompt,
   completion and request prices are all zero.
 - Groq's setup lists models with your key and hides non-chat entries such as
-  Whisper, TTS and prompt guard. Other providers list models with `/models` or
-  let you type a model ID.
-- Ollama needs no key. keyhush checks `GET /api/version`, lists installed models
-  with `GET /api/tags`, and streams replies from `POST /api/chat`. It never sends
-  an `Authorization` header to Ollama. If Ollama is not running, keyhush says so
-  and tells you to start `ollama serve`.
+  Whisper, TTS and prompt guard. DeepSeek, Mistral, xAI, Together AI and Cerebras
+  also list chat models during setup and with `/models`; Mistral, xAI, Together
+  AI and Cerebras hide obvious non-chat models such as embeddings, image, audio
+  and video. OpenAI, Anthropic and Gemini let you type a model ID or use
+  `/models`.
+- DeepSeek uses `https://api.deepseek.com` (`/chat/completions` and `/models`).
+  Mistral uses `https://api.mistral.ai/v1`, xAI uses `https://api.x.ai/v1`,
+  Together AI uses `https://api.together.ai/v1`, and Cerebras uses
+  `https://api.cerebras.ai/v1`. All five send your key as
+  `Authorization: Bearer <key>` and stream replies from `/chat/completions`.
+- Ollama, LM Studio and llama.cpp need no key. Ollama checks `GET /api/version`,
+  lists installed models with `GET /api/tags`, and streams replies from
+  `POST /api/chat` at `http://localhost:11434`. LM Studio and llama.cpp use the
+  OpenAI-compatible `GET /models` and `POST /chat/completions` at
+  `http://localhost:1234/v1` and `http://localhost:8080/v1`. Local providers
+  never get an `Authorization` header. If a local server is not running,
+  keyhush says so and gives the start command or setting to check. Recent
+  llama.cpp builds listen on port 9931 by default: start `llama-server` with
+  `--port 8080` for the built-in llama.cpp provider, or choose Custom endpoint
+  with `http://localhost:9931/v1`.
+- LM Studio and llama.cpp have no fixed default model. Setup and `/provider`
+  list the model from the running server and let you pick it.
 - If a key is removed or missing, `/provider <name>` may still switch; it warns
   that no key was found. The next message then stops with a clear error before
   any network request.
@@ -580,6 +660,19 @@ Choose **Custom endpoint** in `keyhush init` and enter a base URL such as
 - If model listing fails, setup asks you to type a model ID. Common
   OpenAI-compatible servers expose `/v1` as their base.
 
+### Environment variables
+
+| Variable | What it does |
+| --- | --- |
+| `KEYHUSH_<PROVIDER>_API_KEY` | Namespaced key for any cloud provider, for example `KEYHUSH_DEEPSEEK_API_KEY` or `KEYHUSH_XAI_API_KEY`. Wins over saved keys |
+| `DEEPSEEK_API_KEY`, `MISTRAL_API_KEY`, `XAI_API_KEY`, `TOGETHER_API_KEY`, `CEREBRAS_API_KEY` | Standard keys for the new cloud providers (plus `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`) |
+| `KEYHUSH_CUSTOM_API_KEY` | Optional key for a custom endpoint |
+| `KEYHUSH_SKIP_KEY_SCAN` | Set to `1` to skip the saved-key scan on first run and in `keyhush init` (same as `--skip-scan`) |
+| `KEYHUSH_CONFIG_DIR` | Config folder override (refused if it is inside a Git repo) |
+
+Local providers (Ollama, LM Studio, llama.cpp) need no API key and read no key
+environment variable.
+
 ## Privacy and security
 
 **There is no keyhush server.** keyhush has no account system, no telemetry, no
@@ -597,14 +690,17 @@ what is sent:
 | --- | --- | --- |
 | Chat from the phone page (`keyhush serve`) | Your phone browser to your PC over your local network (or Tailscale) | Pairing code (during pairing), chat messages, commands and the session cookie. No API key. The PC then sends the message to the provider as in the next row |
 | Send a chat message or one-shot prompt | The selected cloud provider's API endpoint | Your provider key in an auth header, the model ID, the conversation so far, any attached image, and the contents of `KEYHUSH.md` if one is loaded |
-| Send a local chat message | `http://localhost:11434` (Ollama) | The model ID, the conversation, any attached image, and `KEYHUSH.md` if one is loaded. No key and no auth header |
+| Send a local chat message | `http://localhost:11434` (Ollama), `http://localhost:1234/v1` (LM Studio) or `http://localhost:8080/v1` (llama.cpp) | The model ID, the conversation, any attached image, and `KEYHUSH.md` if one is loaded. No key and no auth header. Requests go only to localhost |
 | Send a custom-endpoint chat message | The HTTPS base URL you configured | The model ID, conversation, any attached image, `KEYHUSH.md` if one is loaded, and the key if you saved one |
-| Use `/compare`, `/duo` or `/swarm` | Each selected model's endpoint (cloud provider, local Ollama or your custom base URL) | For `/compare` and `/swarm` workers and the `/duo` writer: the task, chat history so far, and `KEYHUSH.md` if loaded. For the `/duo` checker: the task, the writer's draft, and `KEYHUSH.md` if loaded. For the `/swarm` merger: the task, the successful worker replies, and `KEYHUSH.md` if loaded. Each provider gets only its own key |
+| Use `/compare`, `/duo` or `/swarm` | Each selected model's endpoint (cloud provider, local server or your custom base URL) | For `/compare` and `/swarm` workers and the `/duo` writer: the task, chat history so far, and `KEYHUSH.md` if loaded. For the `/duo` checker: the task, the writer's draft, and `KEYHUSH.md` if loaded. For the `/swarm` merger: the task, the successful worker replies, and `KEYHUSH.md` if loaded. Each provider gets only its own key |
 | Use `/undo` | Nothing is sent | Removes your last message and assistant reply from in-memory conversation history. `/clear` resets undo history |
 | Attach an image with `/image <path>` | Nothing is sent when you attach | keyhush reads the file from your PC and keeps it in memory for the next message. It goes only to the selected provider with that message |
-| `/models` or setup model picker | The selected provider | A model-list request (with your key, except OpenRouter's public catalog and Ollama) |
+| `/models` or setup model picker | The selected provider | A model-list request (with your key, except OpenRouter's public catalog and local servers) |
 | Setup with Ollama | `http://localhost:11434/api/version` | A local version check |
+| Setup or `/provider` with LM Studio or llama.cpp | The local server (`GET /models`) | A local model-list request. No key and no auth header |
 | Setup with custom endpoint | The base URL you typed | `GET <base>/models` (with the key if you saved one) |
+| First-run masked key scan | Nothing is sent | Reads your environment variables, OS keychain and owner-only fallback file on this PC only. Prints masked keys such as `sk-...4f2a`, never a full key |
+| `/doctor` | Only the model-list endpoints of configured providers (active provider, providers with a key or env key, local providers with a saved model) | A model-list request per configured provider using its own key if it needs one, plus local checks: version, Node.js, config. Local servers are contacted on localhost only. Keys are shown masked |
 
 - **Conversation history stays in memory** for the session, and for each paired
   phone session. It is sent to the provider with each message so the model has
@@ -613,8 +709,9 @@ what is sent:
 - **Provider handling is up to the provider.** Messages you send are processed
   under that provider's terms, retention policy and account settings. Gemini's
   free tier may use content to improve Google products (checked 2026-12-16);
-  paid tiers and other providers differ, so check their docs. Ollama stays on
-  your machine. A custom endpoint is run by whoever you point it at.
+  paid tiers and other providers differ, so check their docs. Local models
+  (Ollama, LM Studio, llama.cpp) stay on your machine. A custom endpoint is run
+  by whoever you point it at.
 - **Multi-model commands send to more than one provider.** `/compare`, `/duo`
   and `/swarm` send your task and the context needed to each model you choose.
   Only send what you are happy to share with every selected provider.
@@ -625,10 +722,11 @@ what is sent:
   and any 3xx response is blocked so a key cannot follow a redirect to another
   host.
 - **Keys stay with their provider.** The key is sent only to the endpoint of the
-  selected provider: OpenAI keys to OpenAI, Groq keys to Groq, OpenRouter keys to
-  OpenRouter for chat only, and so on. Gemini sends its key in the
-  `x-goog-api-key` header, not in a URL. Ollama never gets an auth header.
-  Custom endpoints get only the key saved for `custom` or `KEYHUSH_CUSTOM_API_KEY`.
+  selected provider: OpenAI keys to OpenAI, Groq keys to Groq, DeepSeek keys to
+  DeepSeek, and so on. OpenRouter's key is used for chat only. Gemini sends its
+  key in the `x-goog-api-key` header, not in a URL. Ollama, LM Studio and
+  llama.cpp never get an auth header. Custom endpoints get only the key saved
+  for `custom` or `KEYHUSH_CUSTOM_API_KEY`.
 
 ### How keys are stored and protected
 
@@ -665,11 +763,12 @@ What "unavailable" means:
 | Fallback keys | `credentials.json` in the config folder, mode `0600` (on Windows, an ACL that grants only the current user) |
 
 - `config.json` holds only `version`, `provider`, the last model for each
-  provider, an optional `customBaseUrl`, an optional `theme`, an optional
-  `accessible` screen reader setting, optional `costCaps` (spend caps per
-  provider), and optional `multi` model preferences
-  for `/compare`, `/duo` and `/swarm` (canonical `provider:model` strings). It
-  never holds keys, tokens, transcripts or images.
+  provider, the last model for each provider, an optional `customBaseUrl`, an
+  optional `theme`, an optional `accessible` screen reader setting, an optional
+  `keyScanShown` flag for the first-run key scan, optional `costCaps` (spend
+  caps per provider), and optional `multi` model preferences for `/compare`,
+  `/duo` and `/swarm` (canonical `provider:model` strings). It never holds keys,
+  tokens, transcripts or images.
 - The fallback file is plaintext. It exists only for systems without a working
   keychain (common on headless Linux, containers, SSH sessions and some remote
   desktops). Prefer an env var on shared machines, or unlock or install a Secret
@@ -690,8 +789,9 @@ What "unavailable" means:
 
 ### Honest limits and protections
 
-- **Keys are masked.** Setup, banners, `/status`, `/provider`, errors and crash
-  output show a masked key only, such as `sk-...4f2a`. A `Secret` wrapper masks
+- **Keys are masked.** Setup, banners, `/status`, `/provider`, `/doctor`, the
+  first-run key scan, errors and crash output show a masked key only, such as
+  `sk-...4f2a`. A `Secret` wrapper masks
   itself in strings, templates, JSON and `inspect`. Error text passes through a
   redactor that removes loaded keys (raw, URL-encoded and base64 forms) and
   common token shapes before display.
@@ -717,7 +817,7 @@ What "unavailable" means:
 Please report security problems privately. Read [SECURITY.md](SECURITY.md) for
 the reporting steps, design notes, known limits and scope.
 
-## What is tested in 0.5.0
+## What is tested in 0.6.0
 
 - Automated tests cover key masking and redaction, config validation, the repo
   and symlink guard, key lookup order, keychain-unavailable fallback,
@@ -749,6 +849,16 @@ the reporting steps, design notes, known limits and scope.
   and command refusal, phone commands, per-session history, streaming, and that
   no key or masked key appears in server responses or logs. The built-in QR
   encoder was checked with an external decoder during development.
+- v0.6.0 tests with fake keys and mocked HTTP transports cover every new
+  provider (streaming chat request URL, auth header, model body and model-list
+  parsing with non-chat filtering, missing-key errors, and local LM Studio and
+  llama.cpp with no auth header and plain not-running errors), pricing rows for
+  the new providers and free local providers, the first-run masked key scan
+  (environment variables, keychain, fallback file, key masking, skip flag and
+  `KEYHUSH_SKIP_KEY_SCAN`, screen reader and `NO_COLOR` output), and `/doctor`
+  checks (version, Node.js version, config health, missing key, unreachable
+  provider, invalid model, aliases and masked output). No real keys or network
+  calls are used.
 - v0.5.0 tests with fake keys and mocked providers cover screen reader mode
   (`--accessible`, `KEYHUSH_ACCESSIBLE=1`, `/a11y on|off` saved in config), no
   ANSI escape codes and no spinner redraw in screen reader mode and with
@@ -776,24 +886,25 @@ the reporting steps, design notes, known limits and scope.
   `src/cost/pricing.ts` are rough editable estimates and are not checked against
   live provider bills.
 - **Not exercised live in this repository:** real API calls to OpenAI,
-  Anthropic, Gemini, Groq or OpenRouter; vision or multi-model requests to real
-  providers; a real OS keychain on macOS, Windows or a Linux desktop; Windows
-  ACLs; a live Ollama server; a physical phone on a real Wi-Fi, LAN or Tailscale
-  network; and OS firewalls. Those paths follow official docs or setup notes and
-  are covered by tests with fakes where possible. Please report anything that
-  does not match the real service.
+  Anthropic, Gemini, Groq, OpenRouter, DeepSeek, Mistral, xAI, Together AI or
+  Cerebras; vision or multi-model requests to real providers; a real OS keychain
+  on macOS, Windows or a Linux desktop; Windows ACLs; a live Ollama, LM Studio
+  or llama.cpp server; a physical phone on a real Wi-Fi, LAN or Tailscale
+  network; and OS firewalls. Endpoints, default models and prices were checked
+  against official provider docs on 2026-12-17, and the v0.6.0 provider tests
+  use mocked HTTP, not live accounts or local servers. Those paths follow
+  official docs or setup notes and are covered by tests with fakes where
+  possible. Please report anything that does not match the real service.
 
 ## Coming next
 
-Planned, not in 0.5.0 yet. No dates are promised.
+Planned, not in 0.6.0 yet. No dates are promised.
 
 - **Files and context.** `/file`, `/context`.
 - **Workflow and safety.** `/agent` (asks before each shell command or file
-  edit), `/doctor`.
+  edit).
 - **Sessions and export.** `/resume`, `/export`.
-- **More providers.** DeepSeek, Mistral, xAI, Together, Cerebras, LM Studio,
-  llama.cpp, and custom-endpoint presets. A custom OpenAI-compatible URL already
-  works in 0.5.0.
+- **Custom-endpoint presets.** A custom OpenAI-compatible URL already works.
 
 ## Development
 
@@ -826,6 +937,7 @@ Source layout:
 src/cli.ts               entry point and crash handlers
 src/app.ts               command routing (chat, pipe/one-shot, serve, init, logout, help, version)
 src/accessibility.ts     screen reader mode resolution (flag, env var and saved config)
+src/doctor.ts            /doctor checks for keyhush, config and configured providers
 src/commands/            chat session, pipe/one-shot mode, guided setup wizard, serve command
 src/config/              config, paths and repo guard, key store and keychain backend
 src/memory.ts            KEYHUSH.md project memory discovery, starter file and context
@@ -848,4 +960,5 @@ first: no real keys, no telemetry, no proxies, and keep dependencies minimal.
 ## License
 
 [MIT](LICENSE) © 2026 Ventqe. keyhush is not affiliated with OpenAI, Anthropic,
-Google, Groq, OpenRouter or Ollama.
+Google, Groq, OpenRouter, Ollama, DeepSeek, Mistral, xAI, Together AI, Cerebras,
+LM Studio or llama.cpp.

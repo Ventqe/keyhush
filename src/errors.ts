@@ -115,10 +115,17 @@ const PROVIDER_LABELS = [
   'Google Gemini',
   'Custom endpoint',
   'OpenRouter',
+  'DeepSeek',
+  'Together AI',
+  'Cerebras',
   'Anthropic',
   'OpenAI',
-  'Groq',
+  'Mistral',
   'Ollama',
+  'LM Studio',
+  'llama.cpp',
+  'xAI',
+  'Groq',
 ];
 const KNOWN_PROVIDER_CODES =
   /\b(?:model_not_found|invalid_api_key|incorrect_api_key|api_key_invalid|rate_limit_exceeded|insufficient_quota|invalid_request_error|authentication_error|permission_error|not_found_error|overloaded_error|api_error|server_error|invalid_model|unknown_model|ECONN[A-Z]+|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|UND_ERR_[A-Z_]+)\b/g;
@@ -454,13 +461,21 @@ function describeProviderError(error: ProviderError): ErrorInfo {
       return result(appendDetail(appendUnique(what, next), detail));
     }
     case 'not_running': {
-      const what = /^Ollama\b/i.test(detail || raw)
-        ? ensureSentence(detail || raw)
-        : 'Ollama is not running at http://localhost:11434.';
-      const next =
-        hint && /ollama serve/i.test(hint)
-          ? hint
-          : 'Start it with `ollama serve`, then try again. Install it from https://ollama.com/download if needed.';
+      const localDetail = detail || raw;
+      if (/^Ollama\b/i.test(localDetail)) {
+        const what = ensureSentence(localDetail);
+        const next =
+          hint && /ollama serve/i.test(hint)
+            ? hint
+            : 'Start it with `ollama serve`, then try again. Install it from https://ollama.com/download if needed.';
+        return result(appendUnique(what, next));
+      }
+      const what = /not running/i.test(localDetail)
+        ? ensureSentence(localDetail)
+        : label
+          ? `${label} is not running.`
+          : 'The local model server is not running.';
+      const next = hint ?? 'Start the local server, then try again.';
       return result(appendUnique(what, next));
     }
     case 'empty': {

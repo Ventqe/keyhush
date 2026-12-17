@@ -40,6 +40,35 @@ export const PRICING_TABLE: readonly PriceEntry[] = [
   // OpenRouter free router. Models ending in ":free" are handled as free too.
   { provider: 'openrouter', model: 'openrouter/free', inputPerMillion: 0, outputPerMillion: 0, currency: 'USD', note: 'Free router' },
 
+  // DeepSeek. Peak prices; off-peak prices are half. Checked 2026-12-17.
+  { provider: 'deepseek', model: 'deepseek-flash', inputPerMillion: 0.3, outputPerMillion: 1.2, currency: 'USD', note: 'Peak price; off-peak is half' },
+  { provider: 'deepseek', model: 'deepseek-v4-pro', inputPerMillion: 1.32, outputPerMillion: 3.96, currency: 'USD', note: 'Peak price; off-peak is half' },
+
+  // Mistral. Standard API prices. Checked 2026-12-17.
+  { provider: 'mistral', model: 'mistral-small-latest', inputPerMillion: 0.15, outputPerMillion: 0.6, currency: 'USD' },
+  { provider: 'mistral', model: 'mistral-large-latest', inputPerMillion: 0.7, outputPerMillion: 2.1, currency: 'USD' },
+  { provider: 'mistral', model: 'ministral-14b-latest', inputPerMillion: 0.2, outputPerMillion: 0.2, currency: 'USD' },
+  { provider: 'mistral', model: 'ministral-8b-latest', inputPerMillion: 0.15, outputPerMillion: 0.15, currency: 'USD' },
+  { provider: 'mistral', model: 'ministral-3b-latest', inputPerMillion: 0.1, outputPerMillion: 0.1, currency: 'USD' },
+
+  // xAI (Grok). Short context prices; prompts over 200k tokens cost more.
+  { provider: 'xai', model: 'grok-4.7', inputPerMillion: 2, outputPerMillion: 6, currency: 'USD', note: 'Short context; long context costs more' },
+  { provider: 'xai', model: 'grok-4.6', inputPerMillion: 2, outputPerMillion: 6, currency: 'USD', note: 'Short context; long context costs more' },
+  { provider: 'xai', model: 'grok-4.5', inputPerMillion: 2, outputPerMillion: 6, currency: 'USD', note: 'Short context; long context costs more' },
+  { provider: 'xai', model: 'grok-4.3', inputPerMillion: 1.25, outputPerMillion: 2.5, currency: 'USD', note: 'Short context; long context costs more' },
+
+  // Together AI serverless models. Checked 2026-12-17.
+  { provider: 'together', model: 'MiniMaxAI/MiniMax-M3.1-Flash', inputPerMillion: 0.15, outputPerMillion: 0.6, currency: 'USD' },
+  { provider: 'together', model: 'deepseek-ai/DeepSeek-V4.1-Flash', inputPerMillion: 0.3, outputPerMillion: 1.2, currency: 'USD' },
+  { provider: 'together', model: 'deepseek-ai/DeepSeek-V4.1-Flash-1214', inputPerMillion: 0.24, outputPerMillion: 0.96, currency: 'USD' },
+  { provider: 'together', model: 'meta-models/Muse-Glimmer-30B', inputPerMillion: 0.35, outputPerMillion: 1.5, currency: 'USD' },
+  { provider: 'together', model: 'Qwen/Qwen3.8-Flash', inputPerMillion: 0.15, outputPerMillion: 0.47, currency: 'USD' },
+  { provider: 'together', model: 'Prism-ML/Ternary-Bonsai-27B', inputPerMillion: 0, outputPerMillion: 0, currency: 'USD', note: 'Free model' },
+
+  // Cerebras Inference. Checked 2026-12-17. Other models have no row yet, so /cost says unknown.
+  { provider: 'cerebras', model: 'qwen-3.8-27b', inputPerMillion: 0.99, outputPerMillion: 1.49, currency: 'USD' },
+  { provider: 'cerebras', model: 'gpt-oss-120b', inputPerMillion: 0.35, outputPerMillion: 0.75, currency: 'USD' },
+
   // Add your own rows here. Prices are per 1 million tokens. Example GBP row:
   // { provider: 'openai', model: 'gpt-6', inputPerMillion: 1.0, outputPerMillion: 8.0, currency: 'GBP' },
 ];
@@ -81,7 +110,7 @@ function unknownPrice(provider: ProviderId, note: string): PriceLookup {
 export function lookupPrice(provider: ProviderId, model: string): PriceLookup {
   const id = model.trim();
 
-  if (provider === 'ollama') {
+  if (provider === 'ollama' || provider === 'lmstudio' || provider === 'llamacpp') {
     return {
       known: true,
       inputPerMillion: 0,
