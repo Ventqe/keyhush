@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>keyhush — a free, open source AI terminal</title>
+  <meta name="description" content="keyhush: a free, open source AI terminal. Your keys, your models, nothing leaves your machine.">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#04090a">
+  <link rel="canonical" href="https://ventqe.github.io/keyhush/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="keyhush — a free, open source AI terminal">
+  <meta property="og:description" content="Your keys, your models, nothing leaves your machine.">
+  <meta property="og:url" content="https://ventqe.github.io/keyhush/">
+  <meta property="og:image" content="https://ventqe.github.io/keyhush/hush.jpg">
+  <meta property="og:image:alt" content="hush, the keyhush mascot: a small teal blob with a glowing keyhole eye, a shush finger and a gold key above its head">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="keyhush — a free, open source AI terminal">
+  <meta name="twitter:description" content="Your keys, your models, nothing leaves your machine.">
+  <meta name="twitter:image" content="https://ventqe.github.io/keyhush/hush.jpg">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preload" as="image" href="hush.jpg" fetchpriority="high">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="#top" aria-label="keyhush home">
+        <img src="hush.jpg" alt="" width="32" height="32">
+        <span>keyhush</span>
+      </a>
+      <nav class="site-nav" aria-label="Sections">
+        <a href="#providers">Works with any AI</a>
+        <a href="#security">Security</a>
+        <a href="#commands">Commands</a>
+        <a href="#roadmap">v0.2</a>
+      </nav>
+      <a class="btn btn-ghost btn-small header-github" href="https://github.com/Ventqe/keyhush">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9L12 2.6z"/></svg>
+        GitHub
+      </a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top">
+      <div class="hero-inner">
+        <div class="hero-mascot">
+          <img src="hush.jpg" alt="hush, the keyhush mascot: a small teal blob with a glowing keyhole eye, a shush finger and a gold key above its head" width="180" height="180" fetchpriority="high" decoding="async">
+        </div>
+        <p class="hero-kicker"><span class="dot" aria-hidden="true"></span> free · open source · MIT · v0.1.0</p>
+        <h1 class="hero-title">keyhush</h1>
+        <p class="hero-pitch">a free, open source AI terminal. <span>Your keys, your models, nothing leaves your machine.</span></p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="https://github.com/Ventqe/keyhush">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9L12 2.6z"/></svg>
+            Star on GitHub
+          </a>
+          <a class="btn btn-ghost" href="#commands">See commands</a>
+        </div>
+
+        <div class="terminal" role="group" aria-label="Install command and preview session">
+          <div class="terminal-bar">
+            <div class="terminal-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <span class="terminal-title">keyhush — quick start</span>
+            <span class="terminal-tag">v0.1.0</span>
+          </div>
+          <div class="terminal-body">
+            <div class="install-row">
+              <div class="command-line">
+                <span class="prompt" aria-hidden="true">$</span>
+                <code id="install-command">npx github:Ventqe/keyhush init</code>
+              </div>
+              <button class="copy-btn" type="button" data-copy="npx github:Ventqe/keyhush init" aria-label="Copy install command">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>
+                <span data-copy-label>Copy</span>
+              </button>
+              <span class="sr-only" role="status" aria-live="polite" data-copy-status></span>
+            </div>
+            <div class="terminal-divider">
+              <span>Preview session</span>
+              <span class="preview-pill">example</span>
+            </div>
+            <figure class="session-figure">
+              <figcaption class="sr-only">Preview: example keyhush session, shortened.</figcaption>
+              <pre class="session"><span class="t-dim">Choose a provider:</span> 4) Groq  <span class="t-dim">key required · free plan with limits</span>
+<span class="t-dim">Paste your Groq API key (hidden, required):</span> ********************
+<span class="t-dim">Choose a Groq model:</span> openai/gpt-oss-120b  <span class="t-teal">recommended</span>
+<span class="t-teal">Setup complete.</span>
+  <span class="t-dim">provider</span>  Groq
+  <span class="t-dim">model</span>     openai/gpt-oss-120b
+  <span class="t-dim">key</span>       gsk_...7x6w <span class="t-dim">(OS keychain)</span>
+
+<span class="t-prompt">$</span> npx github:Ventqe/keyhush
+<span class="t-user">you ›</span> explain race conditions like I'm five
+<span class="t-ai">ai ›</span> Two kids want the same last cookie. Both grab at once. The result depends on who gets there first. That is a race condition.
+<span class="t-user">you ›</span> /provider openrouter
+<span class="t-teal">Switched to OpenRouter</span> <span class="t-dim">(model: openrouter/free). History kept.</span>
+<span class="t-user">you ›</span> /model z-ai/glm-5.3:free
+<span class="t-teal">Model set to</span> z-ai/glm-5.3:free <span class="t-dim">(OpenRouter). History kept.</span>
+<span class="t-prompt">$</span> <span class="t-cursor" aria-hidden="true">▍</span></pre>
+            </figure>
+          </div>
+          <p class="terminal-note">Preview: example session, shortened. Replies stream as they arrive. A real model answers in its own words. Requires Node.js 20.3+ and Git. v0.1.0 is on GitHub, not npm yet.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="providers">
+      <div class="section-inner">
+        <div class="section-head">
+          <p class="eyebrow">01 · Providers</p>
+          <h2>Works with any AI</h2>
+          <p class="lede">Use a free provider, a paid one, or a local model. Pick one in setup; switch later with <code>/provider</code>.</p>
+        </div>
+
+        <div class="table-wrap">
+          <table class="providers-table">
+            <caption class="sr-only">Free and paid ways to use keyhush</caption>
+            <thead>
+              <tr>
+                <th scope="col">Provider</th>
+                <th scope="col">Free option</th>
+                <th scope="col">Key needed?</th>
+                <th scope="col">Notes</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="provider-cell" data-label="Provider"><span class="provider-name">Groq</span></td>
+                <td data-label="Free option"><span class="cell">Free plan with rate limits</span></td>
+                <td data-label="Key needed?"><span class="cell"><span class="pill pill-free">Yes, free signup</span></span></td>
+                <td data-label="Notes"><span class="cell">Fast open-weight models. Default: <code>openai/gpt-oss-120b</code></span></td>
+              </tr>
+              <tr>
+                <td class="provider-cell" data-label="Provider"><span class="provider-name">OpenRouter</span></td>
+                <td data-label="Free option"><span class="cell">Free models (<code>:free</code> variants and <code>openrouter/free</code>)</span></td>
+                <td data-label="Key needed?"><span class="cell"><span class="pill pill-free">Yes, free signup</span></span></td>
+                <td data-label="Notes"><span class="cell"><code>/models</code> lists free chat models by default. <code>/models all</code> shows paid ones too.</span></td>
+              </tr>
+              <tr>
+                <td class="provider-cell" data-label="Provider"><span class="provider-name">Google Gemini</span></td>
+                <td data-label="Free option"><span class="cell">Free tier available</span></td>
+                <td data-label="Key needed?"><span class="cell"><span class="pill pill-free">Yes, free signup</span></span></td>
+                <td data-label="Notes"><span class="cell">On the free tier, content may be used to improve Google products.</span></td>
+              </tr>
+              <tr>
+                <td class="provider-cell" data-label="Provider"><span class="provider-name">Ollama (local)</span></td>
+                <td data-label="Free option"><span class="cell">Free, no key</span></td>
+                <td data-label="Key needed?"><span class="cell"><span class="pill pill-free">No</span></span></td>
+                <td data-label="Notes"><span class="cell">Runs on your computer at <code>http://localhost:11434</code>. Pull a model first, for example <code>ollama pull gemma4</code>.</span></td>
+              </tr>
+              <tr>
+                <td class="provider-cell" data-label="Provider"><span class="provider-name">OpenAI</span></td>
+                <td data-label="Free option"><span class="cell">No free tier verified</span></td>
+                <td data-label="Key needed?"><span class="cell"><span class="pill pill-paid">Yes, paid API</span></span></td>
+                <td data-label="Notes"><span class="cell">Default: <code>gpt-6-luna</code></span></td>
+              </tr>
+              <tr>
+                <td class="provider-cell" data-label="Provider"><span class="provider-name">Anthropic</span></td>
+                <td data-label="Free option"><span class="cell">No free tier</span></td>
+                <td data-label="Key needed?"><span class="cell"><span class="pill pill-paid">Yes, paid API</span></span></td>
+                <td data-label="Notes"><span class="cell">Default: <code>claude-haiku-5-5</code></span></td>
+              </tr>
+              <tr>
+                <td class="provider-cell" data-label="Provider"><span class="provider-name">Custom endpoint</span></td>
+                <td data-label="Free option"><span class="cell">Depends on the endpoint</span></td>
+                <td data-label="Key needed?"><span class="cell"><span class="pill pill-free">Optional</span></span></td>
+                <td data-label="Notes"><span class="cell">Any OpenAI-compatible URL. HTTPS, or HTTP on loopback.</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout">
+          <div class="callout-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="10" r="3.5"/><path d="M10.5 13.2L9 20h6l-1.5-6.8"/></svg>
+          </div>
+          <p><strong>The one-setting rule:</strong> choose one thing, the provider. <code>keyhush init</code> fills in the endpoint and a default model where one exists, saves your key, and remembers your choice. Switch later with <code>/provider</code>; change the model with <code>/model</code>.</p>
+        </div>
+        <p class="fine-print">Free tiers change. Check the provider's docs before you rely on one. Use <code>/models</code> to see what your key can access today.</p>
+      </div>
+    </section>
+
+    <section class="section" id="security">
+      <div class="section-inner">
+        <div class="section-head">
+          <p class="eyebrow">02 · Privacy</p>
+          <h2>Your keys stay yours</h2>
+          <p class="lede">No keyhush server. No account. No telemetry. Your key goes to your OS keychain, and your messages go only to the provider you choose.</p>
+        </div>
+
+        <div class="cards three">
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L20 3"/><path d="M16 7l3 3"/><path d="M19 4l2 2"/></svg>
+            </div>
+            <h3>Stored in your OS keychain</h3>
+            <p>Your key goes to the OS keychain. If no keychain is available, keyhush uses an owner-only file with mode <code>0600</code> (on Windows, an ACL for the current user only). A locked keychain stops the operation; it does not fall back.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 5.2A10.8 10.8 0 0 1 12 5c5 0 8.5 4.2 9.5 7-.4 1.1-1.2 2.4-2.4 3.6"/><path d="M6.3 6.9C4.4 8.3 3.1 10.4 2.5 12c1 2.8 4.5 7 9.5 7 1.4 0 2.7-.3 3.9-.9"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+            </div>
+            <h3>Hidden everywhere</h3>
+            <p>Setup, banners, <code>/status</code>, <code>/provider</code>, errors and crash output show a masked key only, like <code>sk-...4f2a</code>. Error text is redacted before display.</p>
+          </article>
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-2.9 8.2-7 10-4.1-1.8-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
+            </div>
+            <h3>No telemetry. No account.</h3>
+            <p>No keyhush server, no analytics, no crash reporting, no update checks, no ads, no proxy. Requests go straight from your machine to the provider you choose.</p>
+          </article>
+        </div>
+        <p class="fine-print">Your messages go to the provider you choose. There is no keyhush server in between. <a href="https://github.com/Ventqe/keyhush#how-keys-are-stored-and-protected">Read how keys are stored and protected →</a></p>
+      </div>
+    </section>
+
+    <section class="section" id="commands">
+      <div class="section-inner">
+        <div class="section-head">
+          <p class="eyebrow">03 · Commands</p>
+          <h2>Commands</h2>
+          <p class="lede">Everything in v0.1.0. Type <code>/help</code> in chat to see the same list.</p>
+        </div>
+
+        <div class="command-grid">
+          <article class="command-card">
+            <div class="command-card-head">
+              <h3>Inside chat</h3>
+              <span class="tag">v0.1.0</span>
+            </div>
+            <dl class="cmd-list">
+              <div class="cmd-row"><dt><code>/help</code></dt><dd>Show the command list.</dd></div>
+              <div class="cmd-row"><dt><code>/model [id]</code></dt><dd>Show the current model, or set one for this provider. Remembered per provider.</dd></div>
+              <div class="cmd-row"><dt><code>/models [all]</code></dt><dd>List models. OpenRouter shows free models by default; <code>all</code> includes paid. Ollama lists installed local models.</dd></div>
+              <div class="cmd-row"><dt><code>/provider [name]</code></dt><dd>List providers and saved state, or switch provider. History is kept.</dd></div>
+              <div class="cmd-row"><dt><code>/status</code></dt><dd>Show provider, model, masked key and its source, endpoint, and history size. For Ollama, also show whether it is running.</dd></div>
+              <div class="cmd-row"><dt><code>/clear</code></dt><dd>Clear the conversation.</dd></div>
+              <div class="cmd-row"><dt><code>/exit</code>, <code>/quit</code></dt><dd>Quit.</dd></div>
+            </dl>
+          </article>
+
+          <article class="command-card">
+            <div class="command-card-head">
+              <h3>From the shell</h3>
+              <span class="tag">v0.1.0</span>
+            </div>
+            <dl class="cmd-list">
+              <div class="cmd-row"><dt><code>keyhush</code>, <code>keyhush chat</code></dt><dd>Start chatting. Setup starts first if no config exists in a terminal.</dd></div>
+              <div class="cmd-row"><dt><code>keyhush init</code>, <code>keyhush login</code></dt><dd>Guided setup: provider, hidden key input, model.</dd></div>
+              <div class="cmd-row"><dt><code>keyhush logout [provider]</code>, <code>keyhush forget [provider]</code></dt><dd>Remove a saved key from the OS keychain and the fallback file. Default: active provider. Does not unset env vars.</dd></div>
+              <div class="cmd-row"><dt><code>keyhush --version</code>, <code>keyhush -v</code>, <code>keyhush version</code></dt><dd>Print the version.</dd></div>
+              <div class="cmd-row"><dt><code>keyhush --help</code>, <code>keyhush -h</code>, <code>keyhush help</code></dt><dd>Print help.</dd></div>
+            </dl>
+          </article>
+        </div>
+
+        <div class="tip">
+          <p><strong>Tip:</strong> <kbd>Ctrl</kbd>+<kbd>C</kbd> stops a streaming reply and discards the partial turn. <kbd>Ctrl</kbd>+<kbd>C</kbd> at the prompt or <kbd>Ctrl</kbd>+<kbd>D</kbd> exits.</p>
+          <p>v0.1.0 has no other slash commands. <code>/duo</code>, <code>/agent</code> and the rest are planned for v0.2.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="roadmap">
+      <div class="section-inner">
+        <div class="section-head">
+          <p class="eyebrow">04 · Roadmap</p>
+          <h2>Coming in v0.2</h2>
+          <p class="lede">Planned. Not in v0.1.0 yet. No dates are promised.</p>
+        </div>
+
+        <div class="roadmap-grid">
+          <article class="roadmap-card">
+            <div class="roadmap-tags"><code>/agent</code></div>
+            <h3>Agent mode</h3>
+            <p>Asks for confirmation before each shell command or file edit.</p>
+          </article>
+          <article class="roadmap-card">
+            <div class="roadmap-tags"><code>/compare</code><code>/duo</code></div>
+            <h3>Two providers, one task</h3>
+            <p>Multi-agent chat with any two providers. One writes, the other checks.</p>
+          </article>
+          <article class="roadmap-card">
+            <div class="roadmap-tags"><code>/swarm</code></div>
+            <h3>Three or more providers</h3>
+            <p>They work on one task, then keyhush merges the results. The cost is shown first.</p>
+          </article>
+          <article class="roadmap-card">
+            <div class="roadmap-tags"><code>/undo</code></div>
+            <h3>Undo</h3>
+            <p>Undo the last change.</p>
+          </article>
+          <article class="roadmap-card">
+            <div class="roadmap-tags"><code>/doctor</code></div>
+            <h3>Setup check</h3>
+            <p>Check your setup.</p>
+          </article>
+          <article class="roadmap-card">
+            <div class="roadmap-tags"><code>/cost</code></div>
+            <h3>Session cost</h3>
+            <p>Show session cost.</p>
+          </article>
+          <article class="roadmap-card wide">
+            <div class="roadmap-wide-head">
+              <div class="roadmap-tags"><span class="tag">More providers</span></div>
+              <h3>More places to run your models</h3>
+            </div>
+            <p>DeepSeek, Mistral, xAI, Together, Cerebras, LM Studio, llama.cpp, and custom-endpoint presets. A custom endpoint already works in v0.1.0.</p>
+          </article>
+        </div>
+
+        <p class="fine-print">Also planned: <code>/context</code>, <code>/file</code>, <code>/resume</code>, <code>/theme</code>, <code>/export</code>, and a first-run scan of local tools and keys (shown masked, nothing uploaded). <a href="https://github.com/Ventqe/keyhush#coming-in-v02">Full roadmap in the README →</a></p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div class="footer-brand">
+        <img src="hush.jpg" alt="" width="40" height="40">
+        <div>
+          <strong>keyhush</strong>
+          <p>a free, open source AI terminal.</p>
+        </div>
+      </div>
+      <div class="footer-actions">
+        <a class="btn btn-primary" href="https://github.com/Ventqe/keyhush">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9L12 2.6z"/></svg>
+          Star it on GitHub
+        </a>
+        <a class="footer-link" href="https://github.com/Ventqe/keyhush">github.com/Ventqe/keyhush</a>
+        <span class="footer-meta">MIT licence · © 2026 Ventqe</span>
+      </div>
+    </div>
+    <p class="footer-note">keyhush is not affiliated with OpenAI, Anthropic, Google, Groq, OpenRouter or Ollama.</p>
+  </footer>
+
+  <script>
+    (function () {
+      var buttons = document.querySelectorAll('[data-copy]');
+      buttons.forEach(function (button) {
+        var label = button.querySelector('[data-copy-label]');
+        var status = document.querySelector('[data-copy-status]');
+        var original = label ? label.textContent : 'Copy';
+        var timer;
+        function copy(text) {
+          if (navigator.clipboard && window.isSecureContext) {
+            return navigator.clipboard.writeText(text);
+          }
+          var area = document.createElement('textarea');
+          area.value = text;
+          area.setAttribute('readonly', '');
+          area.style.position = 'fixed';
+          area.style.opacity = '0';
+          document.body.appendChild(area);
+          area.select();
+          var ok = document.execCommand('copy');
+          document.body.removeChild(area);
+          if (!ok) throw new Error('copy failed');
+          return Promise.resolve();
+        }
+        button.addEventListener('click', function () {
+          copy(button.getAttribute('data-copy')).then(function () {
+            button.classList.add('is-copied');
+            if (label) label.textContent = 'Copied';
+            if (status) status.textContent = 'Install command copied to clipboard.';
+            clearTimeout(timer);
+            timer = setTimeout(function () {
+              button.classList.remove('is-copied');
+              if (label) label.textContent = original;
+              if (status) status.textContent = '';
+            }, 2000);
+          }).catch(function () {
+            if (label) label.textContent = 'Press Ctrl+C';
+            clearTimeout(timer);
+            timer = setTimeout(function () {
+              if (label) label.textContent = original;
+            }, 2000);
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

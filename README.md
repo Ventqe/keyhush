@@ -10,6 +10,10 @@
   <img src="https://img.shields.io/badge/node-%3E%3D20.3-brightgreen.svg" alt="Node.js 20.3 or newer">
 </p>
 
+<p align="center">
+  <a href="https://ventqe.github.io/keyhush/"><strong>keyhush website →</strong></a>
+</p>
+
 keyhush is a small chat CLI for your terminal. Pick a provider, paste a key once, and chat. Your key goes to your OS keychain. Your messages go only to the provider you choose. There is no keyhush server, no account, no telemetry, no analytics and no proxy.
 
 ## Try it
