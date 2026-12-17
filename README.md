@@ -1,114 +1,65 @@
-# keyhush
+# keyhush: a free, open source AI terminal. Your keys, your models, nothing leaves your machine.
 
-**Private, bring-your-own-key AI chat for your terminal.**
+<p align="center">
+  <img src="assets/hush.jpg" alt="hush, the keyhush mascot: a small teal blob with a glowing keyhole eye, a shush finger and a gold key above its head" width="180">
+</p>
 
-[![CI](https://github.com/Ventqe/keyhush/actions/workflows/ci.yml/badge.svg)](https://github.com/Ventqe/keyhush/actions/workflows/ci.yml)
+<p align="center">
+  <a href="https://github.com/Ventqe/keyhush/actions/workflows/ci.yml"><img src="https://github.com/Ventqe/keyhush/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/node-%3E%3D20.3-brightgreen.svg" alt="Node.js 20.3 or newer">
+</p>
 
-keyhush is a small open source chat CLI. Pick a provider, paste a key once, and chat in your terminal. Keys go to your OS keychain. Nothing is sent anywhere except the provider you choose. No telemetry, no analytics, no proxy, no account.
+keyhush is a small chat CLI for your terminal. Pick a provider, paste a key once, and chat. Your key goes to your OS keychain. Your messages go only to the provider you choose. There is no keyhush server, no account, no telemetry, no analytics and no proxy.
 
-- **Bring your own key, or bring none.** OpenAI, Anthropic, Google Gemini, Groq, OpenRouter, a local Ollama model, or any OpenAI-compatible endpoint.
-- **Keys stay out of your project.** Keys live in your OS keychain, or in an owner-only fallback file when no keychain is available. keyhush refuses to keep config inside a Git repo.
-- **Keys stay out of your output.** Setup, `/status`, errors and crashes show a masked key only, such as `sk-...4f2a`.
-- **Small surface.** TypeScript ESM for Node.js 20.3+, one runtime dependency (`@napi-rs/keyring`), no framework.
-
-## Install
-
-Requires Node.js 20.3 or newer.
-
-```bash
-npm install -g keyhush
-# or run it without installing:
-npx keyhush
-```
-
-> **Release status:** v0.1.0 is not on npm yet. Until the owner publishes it, run it straight from GitHub: `npx github:Ventqe/keyhush` (needs Git; npm builds it on first run). `npx keyhush` works after `npm publish`.
-
-## Quick start
+## Try it
 
 ```bash
-keyhush init     # guided setup (alias: keyhush login)
-keyhush          # start chatting
+npx github:Ventqe/keyhush init
 ```
 
-`init` asks you to choose a provider, paste a key with echo turned off, and choose a model. The key is saved to your OS keychain when possible. If you run `keyhush` in a terminal with no config yet, setup starts automatically. In a pipe, it stops and tells you to run `keyhush init`.
-
-## Demo
-
-Real text capture from keyhush v0.1.0 in a pseudo-terminal with `NO_COLOR=1`, against a local mock OpenAI-compatible server. The port, the temp folder path and the input line-redraw codes are shortened or removed for readability. The key was an ephemeral test key. A mock server produced the replies, so this shows the UI flow, not a real model.
+Example session (shortened):
 
 ```text
-$ keyhush init
-keyhush setup
-A key is saved in your OS keychain when available. It is never written into this project.
-
-Choose a provider:
-  ❯ 1) OpenAI  key required · paid API
-    2) Anthropic  key required · paid API (no free tier)
-    3) Google Gemini  key required · free tier available
-    4) Groq  key required · free plan with limits
-    5) OpenRouter  key required · free models available
-    6) Ollama (local)  no key · runs on your computer
-    7) Custom endpoint  OpenAI-compatible URL · key optional
-Select 1-7 [1]: 7
-Base URL (OpenAI-compatible, usually ends in /v1): http://127.0.0.1:<port>/v1
-Paste an API key (hidden, press Enter to skip if the endpoint needs none): ***********************
-Found 2 models at 127.0.0.1:<port>.
-Choose a model:
-  ❯ 1) mock-model
-    2) mock-model-2
-    3) Type another model ID
-Select 1-3 [1]:
+$ npx github:Ventqe/keyhush init
+Choose a provider: 4) Groq  key required · free plan with limits
+Paste your Groq API key (hidden, required): ********************
+Choose a Groq model: openai/gpt-oss-120b  recommended
 Setup complete.
-  provider  Custom endpoint
-  endpoint  http://127.0.0.1:<port>/v1
-  model     mock-model
-  key       ...wxyz (owner-only file fallback)
+  provider  Groq
+  model     openai/gpt-oss-120b
+  key       gsk_...7x6w (OS keychain)
 
-Run `keyhush` to start chatting.
-
-$ keyhush
-
-  keyhush v0.1.0  · private terminal AI
-
-  provider  Custom endpoint
-  model     mock-model
-  key       ...wxyz (owner-only file fallback)
-  help      /help  ·  exit  /exit
-
-you › Hello keyhush
-ai › Mock reply to: Hello keyhush
-
-you › /models
-Fetching models from Custom endpoint ...
-Custom endpoint models (2):
-  mock-model
-  mock-model-2
-Use /model <id> to set a model.
-you › /status
-Status
-  provider  Custom endpoint
-  model     mock-model
-  key       ...wxyz (owner-only file fallback)
-  endpoint  http://127.0.0.1:<port>/v1
-  history   2 messages (1 turns)
-you › /model mock-model-2
-Model set to mock-model-2 (Custom endpoint). History kept.
-you › Second question
-ai › Mock reply to: Second question
-
-you › /status
-Status
-  provider  Custom endpoint
-  model     mock-model-2
-  key       ...wxyz (owner-only file fallback)
-  endpoint  http://127.0.0.1:<port>/v1
-  history   4 messages (2 turns)
-you › /clear
-Conversation cleared.
-you › /exit
+$ npx github:Ventqe/keyhush
+you › explain race conditions like I'm five
+ai › Two kids want the same last cookie. Both grab at once. The result depends on who gets there first. That is a race condition.
+you › /provider openrouter
+Switched to OpenRouter (model: openrouter/free). History kept.
+you › /model z-ai/glm-5.3:free
+Model set to z-ai/glm-5.3:free (OpenRouter). History kept.
+you › /duo
+# v0.2 preview: two providers, one writes and one checks.
 ```
 
-In this run the sandbox had no OS keychain, so keyhush used the owner-only fallback file and said so.
+`/duo` is a preview of v0.2. It is not in v0.1.0 yet. Everything above it works in v0.1.0 today. Replies stream as they arrive. The example is shortened, and a real model will answer in its own words.
+
+> **Release status:** v0.1.0 is on GitHub, not on npm yet. Run it with `npx github:Ventqe/keyhush` (needs Git; npm builds it on first run). After the owner publishes to npm, `npx keyhush` and `npm install -g keyhush` will work too.
+
+## Free ways to use it
+
+| Provider | Free option | Key needed? | Notes |
+| --- | --- | --- | --- |
+| Groq | Free plan with rate limits | Yes, free signup | Fast open-weight models. Default: `openai/gpt-oss-120b` |
+| OpenRouter | Free models (`:free` variants and `openrouter/free`) | Yes, free signup | `/models` lists free chat models by default. `/models all` shows paid ones too |
+| Google Gemini | Free tier available | Yes, free signup | On the free tier, content may be used to improve Google products |
+| Ollama (local) | Free, no key | No | Runs on your computer at `http://localhost:11434`. Pull a model first, for example `ollama pull gemma4` |
+| OpenAI | No free tier verified | Yes, paid API | Default: `gpt-6-luna` |
+| Anthropic | No free tier | Yes, paid API | Default: `claude-haiku-5-5` |
+| Custom endpoint | Depends on the endpoint | Optional | Any OpenAI-compatible URL. HTTPS, or HTTP on loopback |
+
+**The one-setting rule:** you only need to choose one thing: the provider. `keyhush init` fills in the endpoint and a default model where one exists, saves your key in the OS keychain, and remembers your choice. Switch later with `/provider`; change the model with `/model`.
+
+Free tiers change. Check the provider's docs before you rely on one. Use `/models` to see what your key can access today.
 
 ## Commands
 
@@ -135,10 +86,45 @@ From the shell:
 | `keyhush`, `keyhush chat` | Start chatting. In a terminal with no config, setup starts first |
 | `keyhush init`, `keyhush login` | Guided setup: provider, hidden key input, model |
 | `keyhush logout [provider]`, `keyhush forget [provider]` | Remove a saved key from the OS keychain and the fallback file. Default is the active provider. It does not unset environment variables; it names any variable that is still set |
-| `keyhush --version` | Print the version |
-| `keyhush --help` | Print help |
+| `keyhush --version`, `keyhush -v`, `keyhush version` | Print the version |
+| `keyhush --help`, `keyhush -h`, `keyhush help` | Print help |
 
-If no API key is found for a provider, `init` and `chat` tell you which environment variable to set.
+v0.1.0 has no other slash commands. `/duo`, `/agent` and the rest are planned for v0.2.
+
+## Coming in v0.2
+
+These are planned. They are not in v0.1.0 yet. No dates are promised.
+
+| Planned for v0.2 | What it will do |
+| --- | --- |
+| `/agent` | Agent mode. Asks for confirmation before each shell command or file edit |
+| `/undo` | Undo the last change |
+| `/compare`, `/duo` | Multi-agent chat with any two providers. One writes, the other checks |
+| `/swarm` | 3 or more providers work on one task, then keyhush merges the results. The cost is shown first |
+| `/doctor` | Check your setup |
+| `/cost` | Show session cost |
+| `/context` | Show context usage |
+| `/file` | Add a file to the conversation |
+| `/resume` | Resume an earlier session |
+| `/theme` | Change the terminal theme |
+| `/export` | Export a conversation |
+| More providers | DeepSeek, Mistral, xAI, Together, Cerebras, LM Studio, llama.cpp, and custom-endpoint presets. (A custom endpoint already works in v0.1.0) |
+| First-run scan | Look for existing local tools and keys on your machine. Keys are shown masked. Nothing is uploaded |
+
+## Install
+
+Requires Node.js 20.3 or newer.
+
+```bash
+# run without installing (v0.1.0 is on GitHub, not npm yet)
+npx github:Ventqe/keyhush init
+
+# after npm publish
+npm install -g keyhush
+npx keyhush
+```
+
+`init` asks you to choose a provider, paste a key with echo turned off, and choose a model. The key is saved to your OS keychain when possible. If you run `keyhush` in a terminal with no config yet, setup starts automatically. In a pipe, it stops and tells you to run `keyhush init`.
 
 ## Providers
 
@@ -213,6 +199,8 @@ Environment variables are convenient for CI and temporary sessions. They are vis
 
 **There is no keyhush server.** keyhush has no account system, no telemetry, no analytics, no crash reporting, no update checks, no ads, and no proxy configuration. Requests go directly from your machine to the endpoint of the provider you selected.
 
+The pitch says "nothing leaves your machine" because there is no keyhush server and no telemetry. Your chat messages do go to the provider you choose. This section lists exactly what is sent.
+
 What leaves your machine:
 
 | Action | Destination | What is sent |
@@ -232,9 +220,11 @@ What leaves your machine:
 
 ## Security
 
-- Keys are masked in setup, banners, `/status`, `/provider`, errors and crash output. A `Secret` wrapper masks itself in strings, templates, JSON and `inspect`. Error text passes through a redactor that removes loaded keys (raw, URL-encoded and base64 forms) and common token shapes before display.
+- **Keys are masked.** Setup, banners, `/status`, `/provider`, errors and crash output show a masked key only, such as `sk-...4f2a`. A `Secret` wrapper masks itself in strings, templates, JSON and `inspect`. Error text passes through a redactor that removes loaded keys (raw, URL-encoded and base64 forms) and common token shapes before display.
+- **Keys are stored in your OS keychain.** If no keychain is available, keyhush uses an owner-only fallback file with mode `0600` (on Windows, an ACL for the current user only). A locked or denied keychain stops the operation; it does not fall back.
+- **No telemetry.** No analytics, no crash reporting, no update checks, no ads, no proxy, no keyhush server.
+- **Keys stay out of your project.** keyhush refuses config inside a project or repo, refuses symlinked config files, and uses atomic owner-only writes.
 - Provider error bodies are cleaned and shortened before display; request headers and raw network errors are never shown. The CLI crash handlers print only redacted text.
-- keyhush refuses config inside a project or repo, refuses symlinked config files, and uses atomic owner-only writes.
 - `.gitignore` blocks `.env*`, `.npmrc`, `credentials.json`, `secrets.json`, `.keyhush/`, `*.key`, `*.pem`, `*.p12` and similar files.
 - `npm run scan:secrets` scans the working tree (tracked and untracked, non-ignored files) for common key and token shapes. With `--revs`, it scans commits that are about to be pushed. It reports only the path, line and rule, never the matched text. The pre-push hook (`.githooks/pre-push`) runs it for outgoing commits; `npm run hooks:install` enables the hook in your clone. CI runs the scan on every push and pull request.
 - Tests use fake keys built at runtime and mocked HTTP transports. No real provider key is stored in this repository.
@@ -245,6 +235,8 @@ Please report security problems privately. Read [SECURITY.md](SECURITY.md) for t
 
 - Automated tests cover key masking and redaction, config validation, the repo and symlink guard, key lookup order, keychain-unavailable fallback, keychain-denied behavior, owner-only file modes, custom URL validation, provider request shapes and stream parsing with mocked HTTP, redirect blocking, error sanitization, and the chat loop including `/model`, `/provider`, `/models`, `/status`, `/clear`, `/exit` and `Ctrl+C` during streaming.
 - A manual pseudo-terminal smoke test ran the built CLI against a local mock OpenAI-compatible server. It checked hidden key input, the fallback file (`0600` file and `0700` folder on Linux), streamed replies, multi-turn history, `/models`, `/status`, `/model`, `/clear`, `/exit`, piped mode, and that the fake key never appeared in output.
+- The GitHub install path was run from a clean folder: `npx github:Ventqe/keyhush --version` printed `keyhush 0.1.0`.
+- CI passes on Node 20, 22 and 24.
 - Not exercised live in this repository: real API calls to OpenAI, Anthropic, Gemini, Groq or OpenRouter; a real OS keychain on macOS, Windows or a Linux desktop; Windows ACLs; and a live Ollama server. Those paths follow official docs and are covered by tests with fakes. Please report anything that does not match the real service.
 
 ## Development
@@ -281,6 +273,7 @@ src/security/            masking, Secret wrapper, redaction
 src/ui/                  terminal prompts, line input, colors
 test/                    unit tests with fake keys and mocked HTTP
 scripts/                 test runner, secret scanner, hook installer
+assets/                  mascot and README images
 .githooks/pre-push       pre-push secret scan
 ```
 
