@@ -5,13 +5,20 @@
 Planned releases after the current version. No dates are promised. Every item
 below is planned, not live yet.
 
-## v0.5.0 — More providers, safer setup
+## v0.5.0 — Accessibility
+
+- **Screen reader mode**: `keyhush --accessible`, `KEYHUSH_ACCESSIBLE=1` and `/a11y on|off` turn off spinners and redrawing, and print plain line-by-line output.
+- **Colour control**: `NO_COLOR=1` removes all colour, and `/theme contrast` gives a high contrast theme.
+- **Keyboard control**: Tab completes commands and arguments, and Ctrl+C stops a reply without exiting.
+- **Plain-language errors**: Every error says what went wrong and what to do next.
+
+## v0.6.0 — More providers, safer setup
 
 - **More providers**: DeepSeek, Mistral, xAI, Together, Cerebras, LM Studio and llama.cpp.
 - **First-run masked key scan**: Checks for saved keys on first run and shows them masked.
 - **`/doctor`**: Checks keyhush, your key and your provider.
 
-## v0.6.0 — Agent and files
+## v0.7.0 — Agent and files
 
 - **`/agent`**: Asks for your okay before each action.
 - **`/context`**: Shows what fills the context window.
