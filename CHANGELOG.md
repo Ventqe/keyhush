@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- One-line installers for people without Node.js: `install.ps1` on Windows and `install.sh` on macOS and Linux. Each gets a private Node.js LTS copy in the user folder only when Node.js 20.3+ is missing, downloads keyhush (`main` by default, or a tag with `-Ref` on Windows), installs dependencies and starts keyhush. README Quick start shows both commands and keeps `npx` for people who already have Node.js.
+
 ## [0.6.0] - 2026-12-17
 
 ### Added
