@@ -3,9 +3,12 @@ import {
   getActiveModel,
   getCostCap,
   getTheme,
+  withCompareModels,
   withCostCap,
+  withDuoModels,
   withModel,
   withProvider,
+  withSwarmModels,
   withTheme,
   type Config,
 } from '../config/config.js';
@@ -18,6 +21,7 @@ import {
   estimateTokens,
   formatAmount,
   parseCapAmount,
+  type CostEstimate,
   type TokenUsage,
 } from '../cost/cost.js';
 import { lookupPrice, type Currency } from '../cost/pricing.js';
@@ -30,6 +34,19 @@ import {
   type LoadedImage,
 } from '../image.js';
 import { createMemoryStarter, injectMemory, loadProjectMemory, type ProjectMemory } from '../memory.js';
+import {
+  checkerPrompt,
+  collapseReply,
+  configuredTargets,
+  formatDuration,
+  formatModelTarget,
+  mergerPrompt,
+  parseCompareInput,
+  parseDuoInput,
+  parseModelTarget,
+  parseSwarmInput,
+  type ModelTarget,
+} from '../multimodel.js';
 import { OLLAMA_BASE_URL, PROVIDER_IDS, PROVIDERS, baseUrlForProvider, parseProviderId } from '../providers/catalog.js';
 import { checkOllama, type OllamaStatus } from '../providers/ollama.js';
 import type { ChatMessage, ModelInfo, Providers, ProviderId } from '../providers/types.js';
@@ -54,6 +71,36 @@ export interface ChatDeps {
   checkOllama?: () => Promise<OllamaStatus>;
 }
 
+interface ReadyTarget {
+  target: ModelTarget;
+  keyInfo: ResolvedKey | null;
+  baseUrl?: string;
+}
+
+interface ModelCallSuccess {
+  ok: true;
+  target: ModelTarget;
+  label: string;
+  text: string;
+  elapsedMs: number;
+  promptTokens: number;
+  completionTokens: number;
+  usageEstimated: boolean;
+  cost: CostEstimate;
+}
+
+interface ModelCallFailure {
+  ok: false;
+  target: ModelTarget;
+  label: string;
+  elapsedMs: number;
+  message: string;
+  hint?: string;
+  aborted: boolean;
+}
+
+type ModelCallResult = ModelCallSuccess | ModelCallFailure;
+
 function sourceLabel(info: ResolvedKey): string {
   if (info.source === 'env') return `environment variable ${info.envVar ?? 'variable'}`;
   if (info.source === 'keychain') return 'OS keychain';
@@ -71,6 +118,10 @@ const HELP_TEXT = [
   '  /memory [init]     Show project memory (KEYHUSH.md) or create a starter file',
   '  /image <path>      Attach a local image to your next message (vision models)',
   '  /cost [cap <amt>]  Show session token usage and estimated cost, or set a spend cap',
+  '  /compare [question] Compare 2 models, or set a pair with /compare a | b',
+  '  /duo [task]        Writer + checker review, or set a pair with /duo writer | checker',
+  '  /swarm [task]      3+ models answer, one merges. Shows cost estimate and asks first',
+  '  /undo               Remove your last message and reply from history',
   '  /clear             Clear the conversation and any attached image',
   '  /exit              Quit (alias: /quit)',
   '',
@@ -92,6 +143,7 @@ class ChatSession {
   private readonly interactive: boolean;
   private readonly cwd: string;
   private readonly history: ChatMessage[] = [];
+  private readonly exchanges: string[] = [];
   private readonly costTracker = new SessionCostTracker();
   private readonly capUnknownWarned = new Set<string>();
   private pendingImage: LoadedImage | null = null;
@@ -197,6 +249,299 @@ class ChatSession {
 
   private formatCapValue(amount: number): string {
     return Number.isInteger(amount * 100) ? amount.toFixed(2) : String(amount);
+  }
+
+  private makeSpinner(): Spinner {
+    return new Spinner({ out: this.out, enabled: this.interactive && this.style.enabled, style: this.style });
+  }
+
+  private renderReply(text: string): string {
+    const stream = new MarkdownStream(this.style);
+    return `${stream.write(text)}${stream.flush()}`;
+  }
+
+  private writeRenderedReply(text: string): void {
+    const rendered = this.renderReply(text);
+    this.out(rendered);
+    if (!rendered.endsWith('\n')) this.out('\n');
+  }
+
+  private formatCostEstimate(cost: CostEstimate): string {
+    if (!cost.known || cost.amount === undefined) return 'cost unknown';
+    if (cost.free) return `${formatAmount(0, cost.currency)} (free)`;
+    return `${formatAmount(cost.amount, cost.currency)} (estimate)`;
+  }
+
+  private formatRunStats(result: ModelCallSuccess): string {
+    const tokens = `${result.promptTokens} in, ${result.completionTokens} out tokens${result.usageEstimated ? ' (tokens estimated)' : ''}`;
+    return `${formatDuration(result.elapsedMs)}, ${tokens}, ${this.formatCostEstimate(result.cost)}`;
+  }
+
+  private getActiveTarget(): ModelTarget | null {
+    const model = getActiveModel(this.config);
+    return model ? { provider: this.config.provider, model } : null;
+  }
+
+  private async loadCommandMemory(): Promise<ProjectMemory | null> {
+    try {
+      return await loadProjectMemory(this.cwd);
+    } catch (error) {
+      this.printError(error);
+      return null;
+    }
+  }
+
+  private async prepareTarget(
+    target: ModelTarget,
+  ): Promise<{ ok: true; ready: ReadyTarget } | { ok: false; message: string; hint?: string }> {
+    const meta = PROVIDERS[target.provider];
+    if (!target.model.trim()) {
+      return { ok: false, message: `No model is selected for ${meta.label}.`, hint: 'Run `keyhush init` to pick one.' };
+    }
+    if (target.provider === 'custom' && !this.config.customBaseUrl) {
+      return { ok: false, message: 'No custom endpoint is configured.', hint: 'Run `keyhush init` and choose Custom endpoint.' };
+    }
+    let keyInfo: ResolvedKey | null;
+    try {
+      keyInfo = await this.keys.get(target.provider);
+    } catch (error) {
+      const info = describeError(error);
+      return { ok: false, message: info.message, ...(info.hint ? { hint: info.hint } : {}) };
+    }
+    if (meta.requiresKey && !keyInfo) {
+      return {
+        ok: false,
+        message: `No API key found for ${meta.label}.`,
+        hint: `Run \`keyhush init\` to save one, or set ${meta.apiKeyEnvVars.join(' or ')}.`,
+      };
+    }
+    const baseUrl = target.provider === 'custom' ? this.config.customBaseUrl : undefined;
+    return { ok: true, ready: { target, keyInfo, ...(baseUrl ? { baseUrl } : {}) } };
+  }
+
+  private async prepareTargets(targets: readonly ModelTarget[]): Promise<ReadyTarget[] | null> {
+    const ready: ReadyTarget[] = [];
+    for (const target of targets) {
+      const result = await this.prepareTarget(target);
+      if (!result.ok) {
+        this.errorLine(`Cannot use ${formatModelTarget(target)}: ${result.message}`, result.hint);
+        return null;
+      }
+      ready.push(result.ready);
+    }
+    return ready;
+  }
+
+  private async availableReadyTargets(): Promise<ModelTarget[]> {
+    const ordered: ModelTarget[] = [];
+    const seen = new Set<string>();
+    const add = (target: ModelTarget): void => {
+      const key = formatModelTarget(target);
+      if (seen.has(key)) return;
+      seen.add(key);
+      ordered.push(target);
+    };
+    const active = this.getActiveTarget();
+    if (active) add(active);
+    for (const target of configuredTargets(this.config)) add(target);
+    const ready: ModelTarget[] = [];
+    for (const target of ordered) {
+      const check = await this.prepareTarget(target);
+      if (check.ok) ready.push(target);
+    }
+    return ready;
+  }
+
+  private capBreaches(readyTargets: readonly ReadyTarget[], estimates: readonly CostEstimate[]): string[] {
+    interface Group {
+      known: CostEstimate[];
+      unknownModels: string[];
+      label: string;
+    }
+    const groups = new Map<ProviderId, Group>();
+    for (let index = 0; index < readyTargets.length; index++) {
+      const ready = readyTargets[index];
+      const estimate = estimates[index];
+      if (!ready || !estimate) continue;
+      const provider = ready.target.provider;
+      let group = groups.get(provider);
+      if (!group) {
+        group = { known: [], unknownModels: [], label: PROVIDERS[provider].label };
+        groups.set(provider, group);
+      }
+      if (estimate.known && estimate.amount !== undefined) group.known.push(estimate);
+      else group.unknownModels.push(ready.target.model);
+    }
+    const breaches: string[] = [];
+    for (const [provider, group] of groups) {
+      const cap = getCostCap(this.config, provider);
+      if (cap === undefined) continue;
+      for (const model of group.unknownModels) {
+        const warningKey = `${provider}:${model}`;
+        if (!this.capUnknownWarned.has(warningKey)) {
+          this.capUnknownWarned.add(warningKey);
+          this.err(`${this.style.dim(`note: pricing for ${model} is unknown, so the spend cap cannot be checked.`)}\n`);
+        }
+      }
+      if (group.known.length === 0) continue;
+      const currency: Currency = group.known[0]?.currency ?? 'USD';
+      const same = group.known.filter((estimate) => estimate.currency === currency);
+      const amount = same.reduce((sum, estimate) => sum + (estimate.amount ?? 0), 0);
+      const combined: CostEstimate = {
+        known: true,
+        amount,
+        currency,
+        inputTokens: same.reduce((sum, estimate) => sum + estimate.inputTokens, 0),
+        outputTokens: same.reduce((sum, estimate) => sum + estimate.outputTokens, 0),
+        free: same.every((estimate) => estimate.free),
+        local: same.every((estimate) => estimate.local),
+      };
+      const check = checkRequestAgainstCap({ cap, spent: this.costTracker.spentIn(currency), estimate: combined });
+      if (check.checked && !check.ok) {
+        const estimateText = formatAmount(amount, currency);
+        const capText = `${this.formatCapValue(cap)} ${currency}`;
+        const spentText = formatAmount(check.spent ?? 0, currency);
+        const projectedText = check.projected !== undefined ? formatAmount(check.projected, currency) : '';
+        breaches.push(
+          `Estimated cost ${estimateText} for ${group.label} would pass your spend cap of ${capText} (spent ${spentText} this session${projectedText ? `, projected ${projectedText}` : ''}).`,
+        );
+      }
+    }
+    return breaches;
+  }
+
+  private async confirmMultiCaps(readyTargets: readonly ReadyTarget[], estimates: readonly CostEstimate[]): Promise<boolean> {
+    const breaches = this.capBreaches(readyTargets, estimates);
+    if (breaches.length === 0) return true;
+    const message = breaches[0] ?? 'The estimated cost would pass your spend cap.';
+    if (!this.interactive) {
+      this.errorLine(`${message} The request was stopped to stay under the cap.`, 'Use /cost cap <amount> or /cost cap off to change it.');
+      return false;
+    }
+    this.out(`${this.style.yellow(`${message} Continue anyway? [y/N] `)}\n`);
+    let answer: string | null = null;
+    try {
+      answer = await this.input.next();
+    } catch {
+      answer = null;
+    }
+    const yes = (answer ?? '').trim().toLowerCase();
+    if (yes !== 'y' && yes !== 'yes') {
+      this.out('Request stopped. Nothing was sent.\n');
+      return false;
+    }
+    return true;
+  }
+
+  private async callModel(
+    ready: ReadyTarget,
+    messages: readonly ChatMessage[],
+    estimate: CostEstimate,
+    signal: AbortSignal,
+    onDelta?: (delta: string) => void,
+  ): Promise<ModelCallResult> {
+    const label = formatModelTarget(ready.target);
+    const started = Date.now();
+    let text = '';
+    const providerUsage: { promptTokens?: number; completionTokens?: number } = {};
+    try {
+      await this.providers[ready.target.provider].chat(
+        {
+          model: ready.target.model,
+          apiKey: ready.keyInfo?.secret,
+          ...(ready.baseUrl ? { baseUrl: ready.baseUrl } : {}),
+          messages,
+          signal,
+          onUsage: (usage) => {
+            if (
+              typeof usage.promptTokens === 'number' &&
+              Number.isFinite(usage.promptTokens) &&
+              usage.promptTokens >= 0
+            ) {
+              providerUsage.promptTokens = usage.promptTokens;
+            }
+            if (
+              typeof usage.completionTokens === 'number' &&
+              Number.isFinite(usage.completionTokens) &&
+              usage.completionTokens >= 0
+            ) {
+              providerUsage.completionTokens = usage.completionTokens;
+            }
+          },
+        },
+        (delta) => {
+          if (!delta) return;
+          text += delta;
+          onDelta?.(delta);
+        },
+      );
+      if (!text) {
+        throw new ProviderError('The provider returned an empty reply.', {
+          kind: 'empty',
+          hint: 'Try again, or pick another model with /models.',
+        });
+      }
+      const elapsedMs = Math.max(0, Date.now() - started);
+      const promptTokens = providerUsage.promptTokens ?? estimate.inputTokens;
+      const completionTokens = providerUsage.completionTokens ?? estimateTokens(text);
+      const usageEstimated = providerUsage.promptTokens === undefined || providerUsage.completionTokens === undefined;
+      const usage: TokenUsage = { promptTokens, completionTokens, estimated: usageEstimated };
+      const cost = estimateCost(ready.target.provider, ready.target.model, promptTokens, completionTokens);
+      this.costTracker.record(usage, cost);
+      return {
+        ok: true,
+        target: ready.target,
+        label,
+        text,
+        elapsedMs,
+        promptTokens,
+        completionTokens,
+        usageEstimated,
+        cost,
+      };
+    } catch (error) {
+      const info = describeError(error);
+      const aborted = isAbortError(error) || (error instanceof ProviderError && error.kind === 'aborted');
+      return {
+        ok: false,
+        target: ready.target,
+        label,
+        elapsedMs: Math.max(0, Date.now() - started),
+        message: info.message,
+        ...(info.hint ? { hint: info.hint } : {}),
+        aborted,
+      };
+    }
+  }
+
+  private async callModelWithSpinner(
+    ready: ReadyTarget,
+    messages: readonly ChatMessage[],
+    estimate: CostEstimate,
+    signal: AbortSignal,
+  ): Promise<ModelCallResult> {
+    const spinner = this.makeSpinner();
+    const enabled = this.interactive && this.style.enabled;
+    if (enabled) spinner.start();
+    try {
+      return await this.callModel(ready, messages, estimate, signal);
+    } finally {
+      spinner.stop();
+    }
+  }
+
+  private async callModelsInParallel(
+    runs: ReadonlyArray<{ ready: ReadyTarget; messages: readonly ChatMessage[]; estimate: CostEstimate }>,
+    signal: AbortSignal,
+  ): Promise<ModelCallResult[]> {
+    const spinner = this.makeSpinner();
+    const enabled = this.interactive && this.style.enabled;
+    if (enabled) spinner.start();
+    try {
+      return await Promise.all(runs.map((run) => this.callModel(run.ready, run.messages, run.estimate, signal)));
+    } finally {
+      spinner.stop();
+    }
   }
 
   private async sendMessage(text: string): Promise<void> {
@@ -366,6 +711,7 @@ class ChatSession {
       };
       this.costTracker.record(usage, estimateCost(providerId, model, promptTokens, completionTokens));
       this.history.push(userMessage, { role: 'assistant', content: reply });
+      this.exchanges.push('message');
       this.pendingImage = null;
     } catch (error) {
       spinner.stop();
@@ -403,6 +749,7 @@ class ChatSession {
       case 'clear': {
         const hadImage = this.pendingImage !== null;
         this.history.length = 0;
+        this.exchanges.length = 0;
         this.pendingImage = null;
         this.out(
           `${this.style.green('Conversation cleared.')}${hadImage ? ' Attached image removed.' : ''}\n`,
@@ -432,6 +779,18 @@ class ChatSession {
         return false;
       case 'cost':
         await this.commandCost(arg);
+        return false;
+      case 'compare':
+        await this.commandCompare(arg);
+        return false;
+      case 'duo':
+        await this.commandDuo(arg);
+        return false;
+      case 'swarm':
+        await this.commandSwarm(arg);
+        return false;
+      case 'undo':
+        this.commandUndo();
         return false;
       default:
         this.errorLine(`Unknown command: /${command}`, 'Type /help to see available commands.');
@@ -826,6 +1185,679 @@ class ChatSession {
         this.out(`  ${this.style.yellow('over cap')} by ${formatAmount(-remaining, currency)}\n`);
       }
     }
+  }
+
+  private commandUndo(): void {
+    if (this.exchanges.length === 0 || this.history.length < 2) {
+      this.out('Nothing to undo.\n');
+      return;
+    }
+    const kind = this.exchanges.pop() ?? 'message';
+    this.history.pop();
+    this.history.pop();
+    this.out(
+      `${this.style.green('Undo:')} removed 2 messages from history (your message and the assistant reply${kind === 'message' ? '' : ` for ${kind}`}).\n`,
+    );
+    this.out(`${this.style.dim(`History is now ${this.history.length} messages (${this.history.length / 2} turns).`)}\n`);
+  }
+
+  private async commandCompare(arg: string): Promise<void> {
+    let input: ReturnType<typeof parseCompareInput> | null = null;
+    try {
+      input = parseCompareInput(arg, this.config.provider);
+    } catch (error) {
+      this.printError(error);
+      return;
+    }
+    if (!input) return;
+
+    if (input.kind === 'show') {
+      const saved = this.config.multi?.compare;
+      if (saved && saved.length === 2) this.out(`Compare pair: ${saved[0]} and ${saved[1]}.\n`);
+      else this.out('No compare pair set.\n');
+      this.out(
+        `${this.style.dim('Use /compare <question> to compare your current model with one other ready model, or /compare provider:model | provider:model to set a pair.')}\n`,
+      );
+      return;
+    }
+
+    if (input.kind === 'set') {
+      const labels = input.models.map(formatModelTarget);
+      if (!(await this.persist(withCompareModels(this.config, labels)))) return;
+      this.out(`${this.style.green('Compare pair set:')} ${labels.join(' and ')}. Use /compare <question>.\n`);
+      return;
+    }
+
+    const question = input.question.trim();
+    if (!question) {
+      this.errorLine('Add a question for /compare.', 'For example: /compare explain this error');
+      return;
+    }
+
+    let targets: ModelTarget[];
+    if (input.models) {
+      targets = input.models;
+    } else if (this.config.multi?.compare?.length) {
+      try {
+        targets = this.config.multi.compare.map((raw) => parseModelTarget(raw, this.config.provider));
+      } catch (error) {
+        this.printError(error);
+        return;
+      }
+    } else {
+      const available = await this.availableReadyTargets();
+      if (available.length < 2) {
+        this.errorLine(
+          'Compare needs 2 ready models.',
+          'Set a pair with /compare provider:model | provider:model, or add another provider key with keyhush init.',
+        );
+        return;
+      }
+      targets = [available[0]!, available[1]!];
+    }
+    if (targets.length !== 2) {
+      this.errorLine('Compare needs exactly 2 models.', 'Use /compare modelA | modelB to set a pair.');
+      return;
+    }
+
+    const prepared = await this.prepareTargets(targets);
+    if (!prepared) return;
+    const memory = await this.loadCommandMemory();
+    const workerMessages = injectMemory([...this.history, { role: 'user', content: question }], memory);
+    const estimates = prepared.map((ready) =>
+      estimateRequest(ready.target.provider, ready.target.model, workerMessages, 800),
+    );
+    if (!(await this.confirmMultiCaps(prepared, estimates))) return;
+    if (input.models) {
+      if (!(await this.persist(withCompareModels(this.config, targets.map(formatModelTarget))))) return;
+    }
+
+    const firstReady = prepared[0]!;
+    const secondReady = prepared[1]!;
+    const firstLabel = formatModelTarget(firstReady.target);
+    const secondLabel = formatModelTarget(secondReady.target);
+    this.out(`\n${this.style.bold(`Compare: ${firstLabel} vs ${secondLabel}`)}\n`);
+
+    const abort = new AbortController();
+    this.activeAbort = abort;
+    const spinner = this.makeSpinner();
+    const spinnerEnabled = this.interactive && this.style.enabled;
+    if (spinnerEnabled) spinner.start();
+
+    // Reply 1 streams live as tokens arrive. Reply 2 is buffered, then replayed
+    // (and keeps streaming live) once reply 1 finishes, so the labelled sections
+    // never mix on screen.
+    const firstDisplay: {
+      headerShown: boolean;
+      stream: MarkdownStream | null;
+      lastNewline: boolean;
+    } = { headerShown: false, stream: null, lastNewline: true };
+    const showFirstHeader = (): void => {
+      if (firstDisplay.headerShown) return;
+      firstDisplay.headerShown = true;
+      firstDisplay.stream = new MarkdownStream(this.style);
+      firstDisplay.lastNewline = true;
+      this.out(`\n${this.style.bold(`── ${firstLabel} ──`)}\n`);
+    };
+    const flushFirstStream = (): void => {
+      const stream = firstDisplay.stream;
+      if (!stream) return;
+      firstDisplay.stream = null;
+      const tail = stream.flush();
+      if (tail) {
+        this.out(tail);
+        firstDisplay.lastNewline = tail.endsWith('\n');
+      }
+    };
+    const onFirstDelta = (delta: string): void => {
+      if (!delta) return;
+      if (spinnerEnabled) spinner.stop();
+      showFirstHeader();
+      const stream = firstDisplay.stream;
+      if (!stream) return;
+      const ready = stream.write(delta);
+      if (ready) {
+        this.out(ready);
+        firstDisplay.lastNewline = ready.endsWith('\n');
+      }
+    };
+    const secondBuffer: string[] = [];
+    const secondDisplay: {
+      started: boolean;
+      headerShown: boolean;
+      stream: MarkdownStream | null;
+      lastNewline: boolean;
+    } = { started: false, headerShown: false, stream: null, lastNewline: true };
+    const startSecondDisplay = (): void => {
+      if (secondDisplay.started) return;
+      secondDisplay.started = true;
+      if (spinnerEnabled) spinner.stop();
+      secondDisplay.headerShown = true;
+      const stream = new MarkdownStream(this.style);
+      secondDisplay.stream = stream;
+      secondDisplay.lastNewline = true;
+      this.out(`\n${this.style.bold(`── ${secondLabel} ──`)}\n`);
+      while (secondBuffer.length > 0) {
+        const chunk = secondBuffer.shift()!;
+        const ready = stream.write(chunk);
+        if (ready) {
+          this.out(ready);
+          secondDisplay.lastNewline = ready.endsWith('\n');
+        }
+      }
+    };
+    const onSecondDelta = (delta: string): void => {
+      if (!delta) return;
+      if (!secondDisplay.started) {
+        secondBuffer.push(delta);
+        return;
+      }
+      const stream = secondDisplay.stream;
+      if (!stream) return;
+      const ready = stream.write(delta);
+      if (ready) {
+        this.out(ready);
+        secondDisplay.lastNewline = ready.endsWith('\n');
+      }
+    };
+    const flushSecondStream = (): void => {
+      const stream = secondDisplay.stream;
+      if (!stream) return;
+      secondDisplay.stream = null;
+      const tail = stream.flush();
+      if (tail) {
+        this.out(tail);
+        secondDisplay.lastNewline = tail.endsWith('\n');
+      }
+    };
+
+    const firstPromise = this.callModel(firstReady, workerMessages, estimates[0]!, abort.signal, onFirstDelta);
+    const secondPromise = this.callModel(secondReady, workerMessages, estimates[1]!, abort.signal, onSecondDelta);
+    let results: ModelCallResult[] = [];
+    try {
+      const firstResult = await firstPromise;
+      if (spinnerEnabled) spinner.stop();
+
+      if (firstResult.ok) {
+        if (!firstDisplay.headerShown) {
+          showFirstHeader();
+          flushFirstStream();
+          this.writeRenderedReply(firstResult.text);
+        } else {
+          flushFirstStream();
+          if (!firstDisplay.lastNewline) this.out('\n');
+        }
+      } else if (firstResult.aborted) {
+        flushFirstStream();
+        if (firstDisplay.headerShown && !firstDisplay.lastNewline) this.out('\n');
+        await secondPromise;
+        this.out(`\n${this.style.yellow('Stopped.')} ${this.style.dim('Nothing was added to the conversation.')}\n`);
+        return;
+      } else {
+        if (firstDisplay.headerShown) {
+          flushFirstStream();
+          if (!firstDisplay.lastNewline) this.out('\n');
+          this.out('\n');
+          this.errorLine(firstResult.message, firstResult.hint);
+        } else {
+          this.out(`\n${this.style.bold(`── ${firstLabel} ──`)}\n`);
+          this.errorLine(firstResult.message, firstResult.hint);
+        }
+      }
+
+      startSecondDisplay();
+      const secondResult = await secondPromise;
+      if (spinnerEnabled) spinner.stop();
+      if (!secondResult.ok && secondResult.aborted) {
+        flushSecondStream();
+        this.out(`\n${this.style.yellow('Stopped.')} ${this.style.dim('Nothing was added to the conversation.')}\n`);
+        return;
+      }
+      flushSecondStream();
+      if (secondResult.ok) {
+        if (!secondDisplay.headerShown) {
+          this.out(`\n${this.style.bold(`── ${secondLabel} ──`)}\n`);
+          this.writeRenderedReply(secondResult.text);
+        } else if (!secondDisplay.lastNewline) {
+          this.out('\n');
+        }
+      } else {
+        if (secondDisplay.headerShown) {
+          if (!secondDisplay.lastNewline) this.out('\n');
+          this.out('\n');
+        } else {
+          this.out(`\n${this.style.bold(`── ${secondLabel} ──`)}\n`);
+        }
+        this.errorLine(secondResult.message, secondResult.hint);
+      }
+      this.out('\n');
+      results = [firstResult, secondResult];
+    } finally {
+      if (spinnerEnabled) spinner.stop();
+      this.activeAbort = null;
+    }
+
+    const successes = results.filter((result): result is ModelCallSuccess => result.ok);
+    if (successes.length === 0) return;
+
+    this.out(`${this.style.bold('Compare summary')}\n`);
+    for (const result of results) {
+      if (result.ok) this.out(`  ${result.label}: ${this.formatRunStats(result)}\n`);
+      else this.out(`  ${result.label}: failed — ${redactText(result.message)}\n`);
+    }
+    const first = results[0];
+    const second = results[1];
+    if (first && second) {
+      if (first.ok && second.ok) {
+        if (first.elapsedMs === second.elapsedMs) {
+          this.out(`Faster: tie (${formatDuration(first.elapsedMs)} each)\n`);
+        } else {
+          const fast = first.elapsedMs < second.elapsedMs ? first : second;
+          const slow = fast === first ? second : first;
+          this.out(`Faster: ${fast.label} (${formatDuration(fast.elapsedMs)} vs ${formatDuration(slow.elapsedMs)})\n`);
+        }
+      } else if (first.ok) {
+        this.out(`Faster: ${first.label} (${formatDuration(first.elapsedMs)}; ${second.label} failed)\n`);
+      } else if (second.ok) {
+        this.out(`Faster: ${second.label} (${formatDuration(second.elapsedMs)}; ${first.label} failed)\n`);
+      }
+    }
+
+    const assistantContent = results
+      .map((result) =>
+        result.ok ? `[${result.label}]\n${result.text}` : `[${result.label}]\n(error: ${result.message})`,
+      )
+      .join('\n\n');
+    this.history.push({ role: 'user', content: question }, { role: 'assistant', content: assistantContent });
+    this.exchanges.push('/compare');
+  }
+
+  private async commandDuo(arg: string): Promise<void> {
+    let input: ReturnType<typeof parseDuoInput> | null = null;
+    try {
+      input = parseDuoInput(arg, this.config.provider);
+    } catch (error) {
+      this.printError(error);
+      return;
+    }
+    if (!input) return;
+
+    if (input.kind === 'show') {
+      const saved = this.config.multi?.duo;
+      if (saved && saved.length === 2) this.out(`Duo pair: writer = ${saved[0]}, checker = ${saved[1]}.\n`);
+      else this.out('No duo pair set.\n');
+      this.out(
+        `${this.style.dim('Use /duo writer | checker to set a pair, or /duo <task> to use your current model as writer and one other ready model as checker.')}\n`,
+      );
+      return;
+    }
+
+    if (input.kind === 'set') {
+      const labels = input.models.map(formatModelTarget);
+      if (!(await this.persist(withDuoModels(this.config, labels)))) return;
+      this.out(`${this.style.green('Duo pair set:')} writer = ${labels[0]}, checker = ${labels[1]}. Use /duo <task>.\n`);
+      return;
+    }
+
+    const task = input.question.trim();
+    if (!task) {
+      this.errorLine('Add a task for /duo.', 'For example: /duo review this function');
+      return;
+    }
+
+    let targets: ModelTarget[];
+    if (input.models) {
+      targets = input.models;
+    } else if (this.config.multi?.duo?.length) {
+      try {
+        targets = this.config.multi.duo.map((raw) => parseModelTarget(raw, this.config.provider));
+      } catch (error) {
+        this.printError(error);
+        return;
+      }
+    } else {
+      const available = await this.availableReadyTargets();
+      if (available.length < 2) {
+        this.errorLine(
+          'Duo needs 2 ready models.',
+          'Set a pair with /duo writer | checker, or add another provider key with keyhush init.',
+        );
+        return;
+      }
+      targets = [available[0]!, available[1]!];
+    }
+    if (targets.length !== 2) {
+      this.errorLine('Duo needs exactly 2 models.', 'Use /duo writer | checker to set the pair.');
+      return;
+    }
+
+    const prepared = await this.prepareTargets(targets);
+    if (!prepared) return;
+    const writerReady = prepared[0]!;
+    const checkerReady = prepared[1]!;
+    const writerLabel = formatModelTarget(writerReady.target);
+    const checkerLabel = formatModelTarget(checkerReady.target);
+    const memory = await this.loadCommandMemory();
+
+    const writerMessages = injectMemory([...this.history, { role: 'user', content: task }], memory);
+    const writerEstimate = estimateRequest(writerReady.target.provider, writerReady.target.model, writerMessages, 800);
+    if (!(await this.confirmMultiCaps([writerReady], [writerEstimate]))) return;
+    if (input.models) {
+      if (!(await this.persist(withDuoModels(this.config, targets.map(formatModelTarget))))) return;
+    }
+    const writerAbort = new AbortController();
+    this.activeAbort = writerAbort;
+    let writerResult: ModelCallResult;
+    try {
+      writerResult = await this.callModelWithSpinner(writerReady, writerMessages, writerEstimate, writerAbort.signal);
+    } finally {
+      this.activeAbort = null;
+    }
+    if (!writerResult.ok) {
+      if (writerResult.aborted) {
+        this.out(`${this.style.yellow('Stopped.')} ${this.style.dim('Nothing was added to the conversation.')}\n`);
+      } else {
+        this.errorLine(writerResult.message, writerResult.hint);
+      }
+      return;
+    }
+    this.out(`\n${this.style.bold(`Stage 1 — writer (${writerLabel})`)}\n`);
+    this.writeRenderedReply(writerResult.text);
+    this.out('\n');
+
+    const checkerMessages = injectMemory(
+      [{ role: 'user', content: checkerPrompt(task, writerResult.text, writerLabel) }],
+      memory,
+    );
+    const checkerEstimate = estimateRequest(checkerReady.target.provider, checkerReady.target.model, checkerMessages, 800);
+    if (!(await this.confirmMultiCaps([checkerReady], [checkerEstimate]))) return;
+    const checkerAbort = new AbortController();
+    this.activeAbort = checkerAbort;
+    let checkerResult: ModelCallResult;
+    try {
+      checkerResult = await this.callModelWithSpinner(checkerReady, checkerMessages, checkerEstimate, checkerAbort.signal);
+    } finally {
+      this.activeAbort = null;
+    }
+    if (!checkerResult.ok) {
+      if (checkerResult.aborted) {
+        this.out(`${this.style.yellow('Stopped.')} ${this.style.dim('Nothing was added to the conversation.')}\n`);
+      } else {
+        this.errorLine(checkerResult.message, checkerResult.hint);
+      }
+      return;
+    }
+    this.out(`\n${this.style.bold(`Stage 2 — checker (${checkerLabel})`)}\n`);
+    this.writeRenderedReply(checkerResult.text);
+    this.out('\n');
+
+    this.out(`${this.style.bold('Duo summary')}\n`);
+    this.out(`  writer (${writerLabel}): ${this.formatRunStats(writerResult)}\n`);
+    this.out(`  checker (${checkerLabel}): ${this.formatRunStats(checkerResult)}\n`);
+
+    const assistantContent = `[Writer ${writerLabel}]\n${writerResult.text}\n\n[Checker ${checkerLabel}]\n${checkerResult.text}`;
+    this.history.push({ role: 'user', content: task }, { role: 'assistant', content: assistantContent });
+    this.exchanges.push('/duo');
+  }
+
+  private async commandSwarm(arg: string): Promise<void> {
+    let input: ReturnType<typeof parseSwarmInput> | null = null;
+    try {
+      input = parseSwarmInput(arg, this.config.provider);
+    } catch (error) {
+      this.printError(error);
+      return;
+    }
+    if (!input) return;
+
+    if (input.kind === 'show') {
+      const saved = this.config.multi?.swarm;
+      if (saved && saved.length >= 3) this.out(`Swarm models: ${saved.join(', ')}.\n`);
+      else this.out('No swarm models remembered.\n');
+      this.out(`Swarm merger: ${this.config.multi?.swarmMerger ?? 'your current model (default)'}.\n`);
+      this.out(
+        `${this.style.dim('Use /swarm modelA | modelB | modelC to set workers, or /swarm modelA, modelB, modelC [-> merger] :: <task> to run. /swarm <task> uses remembered or 3 ready models.')}\n`,
+      );
+      return;
+    }
+
+    if (input.kind === 'set') {
+      const labels = input.models.map(formatModelTarget);
+      const mergerLabel = input.merger ? formatModelTarget(input.merger) : undefined;
+      if (!(await this.persist(withSwarmModels(this.config, labels, mergerLabel)))) return;
+      this.out(`${this.style.green('Swarm models set to:')} ${labels.join(', ')}.\n`);
+      this.out(`${this.style.dim(`Merger: ${mergerLabel ?? 'your current model (default)'}.`)}\n`);
+      return;
+    }
+
+    const task = input.question.trim();
+    if (!task) {
+      this.errorLine('Add a task for /swarm.', 'For example: /swarm <task>');
+      return;
+    }
+
+    let targets: ModelTarget[];
+    const explicitModels = input.models !== null;
+    if (input.models) {
+      targets = input.models;
+    } else if (this.config.multi?.swarm?.length) {
+      try {
+        targets = this.config.multi.swarm.map((raw) => parseModelTarget(raw, this.config.provider));
+      } catch (error) {
+        this.printError(error);
+        return;
+      }
+    } else {
+      const available = await this.availableReadyTargets();
+      if (available.length < 3) {
+        this.errorLine(
+          'Swarm needs at least 3 ready models.',
+          'Set models with /swarm provider:model | provider:model | provider:model, or add provider keys with keyhush init.',
+        );
+        return;
+      }
+      targets = available.slice(0, 3);
+    }
+    if (targets.length < 3) {
+      this.errorLine('Swarm needs at least 3 models.', 'Use /swarm modelA, modelB, modelC :: <task> or set them with /swarm modelA | modelB | modelC.');
+      return;
+    }
+    if (new Set(targets.map(formatModelTarget)).size !== targets.length) {
+      this.errorLine('Use different models for /swarm.', 'Each worker must be a different model.');
+      return;
+    }
+
+    const workersReady = await this.prepareTargets(targets);
+    if (!workersReady) return;
+
+    let mergerTarget = workersReady[0]!.target;
+    let mergerReady = workersReady[0]!;
+    if (input.merger) {
+      const prepared = await this.prepareTarget(input.merger);
+      if (!prepared.ok) {
+        this.errorLine(`Cannot use ${formatModelTarget(input.merger)}: ${prepared.message}`, prepared.hint);
+        return;
+      }
+      mergerTarget = input.merger;
+      mergerReady = prepared.ready;
+    } else if (!explicitModels && this.config.multi?.swarmMerger) {
+      let rememberedMerger: ModelTarget;
+      try {
+        rememberedMerger = parseModelTarget(this.config.multi.swarmMerger, this.config.provider);
+      } catch (error) {
+        this.printError(error);
+        return;
+      }
+      const prepared = await this.prepareTarget(rememberedMerger);
+      if (!prepared.ok) {
+        this.errorLine(
+          `Cannot use remembered swarm merger ${formatModelTarget(rememberedMerger)}: ${prepared.message}`,
+          prepared.hint,
+        );
+        return;
+      }
+      mergerTarget = rememberedMerger;
+      mergerReady = prepared.ready;
+    } else {
+      const active = this.getActiveTarget();
+      const candidates: ModelTarget[] = [];
+      if (active) candidates.push(active);
+      candidates.push(targets[0]!);
+      for (const candidate of candidates) {
+        const prepared = await this.prepareTarget(candidate);
+        if (prepared.ok) {
+          mergerTarget = candidate;
+          mergerReady = prepared.ready;
+          break;
+        }
+      }
+    }
+    const memory = await this.loadCommandMemory();
+    const workerMessages = injectMemory([...this.history, { role: 'user', content: task }], memory);
+    const workerEstimates = workersReady.map((ready) =>
+      estimateRequest(ready.target.provider, ready.target.model, workerMessages, 800),
+    );
+    const placeholderReplies = workersReady.map((ready) => ({ target: ready.target, text: 'x'.repeat(3200) }));
+    const mergerEstimateMessages = injectMemory(
+      [{ role: 'user', content: mergerPrompt(task, placeholderReplies) }],
+      memory,
+    );
+    const mergerEstimate = estimateRequest(mergerTarget.provider, mergerTarget.model, mergerEstimateMessages, 800);
+
+    this.out(`\n${this.style.bold('Swarm estimate (before any request)')}\n`);
+    for (let index = 0; index < workersReady.length; index++) {
+      const ready = workersReady[index]!;
+      const estimate = workerEstimates[index]!;
+      const label = formatModelTarget(ready.target).padEnd(38);
+      this.out(
+        `  ${label} worker  ${String(estimate.inputTokens).padStart(6)} in, ${String(estimate.outputTokens).padStart(4)} out  ${this.formatCostEstimate(estimate)}\n`,
+      );
+    }
+    this.out(
+      `  ${formatModelTarget(mergerReady.target).padEnd(38)} merger  ${String(mergerEstimate.inputTokens).padStart(6)} in, ${String(mergerEstimate.outputTokens).padStart(4)} out  ${this.formatCostEstimate(mergerEstimate)}\n`,
+    );
+    const allEstimates = [...workerEstimates, mergerEstimate];
+    const totals = new Map<Currency, number>();
+    let unknownCount = 0;
+    for (const estimate of allEstimates) {
+      if (estimate.known && estimate.amount !== undefined) {
+        totals.set(estimate.currency, (totals.get(estimate.currency) ?? 0) + estimate.amount);
+      } else {
+        unknownCount += 1;
+      }
+    }
+    if (totals.size > 0) {
+      const totalText = [...totals.entries()]
+        .map(([currency, amount]) => formatAmount(amount, currency))
+        .join(', ');
+      this.out(`  Total estimate: ${totalText} ${this.style.dim('(pricing table estimate, not a bill)')}\n`);
+    }
+    if (unknownCount > 0) {
+      this.out(`  Cost unknown for ${unknownCount} model${unknownCount === 1 ? '' : 's'} (not in the pricing table).\n`);
+    }
+    const breaches = this.capBreaches([...workersReady, mergerReady], [...workerEstimates, mergerEstimate]);
+    for (const breach of breaches) {
+      this.out(`${this.style.yellow(`! ${breach}`)}\n`);
+    }
+    if (breaches.length > 0) {
+      this.out(
+        `${this.style.dim('  Run anyway only if you are happy to go over the cap. Use /cost cap <amount> or /cost cap off to change it.')}\n`,
+      );
+    }
+
+    this.out(`${this.style.yellow('Run? [y/N] ')}\n`);
+    let answer: string | null = null;
+    try {
+      answer = await this.input.next();
+    } catch {
+      answer = null;
+    }
+    const yes = (answer ?? '').trim().toLowerCase();
+    if (yes !== 'y' && yes !== 'yes') {
+      this.out('Swarm cancelled. Nothing was sent.\n');
+      return;
+    }
+    if (input.models) {
+      const mergerLabel = input.merger ? formatModelTarget(input.merger) : undefined;
+      if (!(await this.persist(withSwarmModels(this.config, targets.map(formatModelTarget), mergerLabel)))) return;
+    }
+
+    const abort = new AbortController();
+    this.activeAbort = abort;
+    let results: ModelCallResult[];
+    try {
+      results = await this.callModelsInParallel(
+        workersReady.map((ready, index) => ({ ready, messages: workerMessages, estimate: workerEstimates[index]! })),
+        abort.signal,
+      );
+    } finally {
+      this.activeAbort = null;
+    }
+    if (results.some((result) => !result.ok && result.aborted)) {
+      this.out(`${this.style.yellow('Stopped.')} ${this.style.dim('Nothing was added to the conversation.')}\n`);
+      return;
+    }
+
+    const successes = results.filter((result): result is ModelCallSuccess => result.ok);
+    const failures = results.filter((result): result is ModelCallFailure => !result.ok);
+    this.out(`\n${this.style.bold('Swarm replies')}\n`);
+    for (const result of results) {
+      if (result.ok) {
+        this.out(`  ${result.label} (worker, ${formatDuration(result.elapsedMs)}): ${collapseReply(result.text)}\n`);
+      } else {
+        this.out(`  ${result.label} (worker): ${this.style.red('FAILED')} — ${redactText(result.message)}\n`);
+      }
+    }
+    if (successes.length === 0) {
+      this.errorLine('All swarm models failed. Nothing to merge.');
+      return;
+    }
+
+    const mergerMessages = injectMemory(
+      [
+        {
+          role: 'user',
+          content: mergerPrompt(
+            task,
+            successes.map((result) => ({ target: result.target, text: result.text })),
+          ),
+        },
+      ],
+      memory,
+    );
+    const mergerAbort = new AbortController();
+    this.activeAbort = mergerAbort;
+    let mergerResult: ModelCallResult;
+    try {
+      mergerResult = await this.callModelWithSpinner(mergerReady, mergerMessages, mergerEstimate, mergerAbort.signal);
+    } finally {
+      this.activeAbort = null;
+    }
+    if (!mergerResult.ok) {
+      if (mergerResult.aborted) {
+        this.out(`${this.style.yellow('Stopped.')} ${this.style.dim('Nothing was added to the conversation.')}\n`);
+      } else {
+        this.errorLine(mergerResult.message, mergerResult.hint);
+      }
+      return;
+    }
+
+    this.out(`\n${this.style.bold(`Merged answer (${mergerResult.label}):`)}\n`);
+    this.writeRenderedReply(mergerResult.text);
+    this.out('\n');
+
+    this.out(`${this.style.bold('Swarm summary')}\n`);
+    for (const result of results) {
+      if (result.ok) this.out(`  ${result.label} (worker): ${this.formatRunStats(result)}\n`);
+      else this.out(`  ${result.label} (worker): failed — ${redactText(result.message)}\n`);
+    }
+    this.out(`  ${mergerResult.label} (merger): ${this.formatRunStats(mergerResult)}\n`);
+    if (failures.length > 0) {
+      this.out(`  Failed: ${failures.map((failure) => failure.label).join(', ')}\n`);
+    }
+
+    this.history.push({ role: 'user', content: task }, { role: 'assistant', content: mergerResult.text });
+    this.exchanges.push('/swarm');
   }
 
   private async commandModels(arg: string): Promise<void> {
