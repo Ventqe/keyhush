@@ -60,7 +60,22 @@ answers in its own words.
 OpenRouter's free models and Gemini's free tier work too. See
 [Free ways to use it](#free-ways-to-use-it).
 
-**2. Run the installer.** With Node.js 20.3 or newer and Git:
+**2. Run the installer.** With Node.js 20.3 or newer:
+
+From npm:
+
+```bash
+npx keyhush init
+```
+
+Or install it globally:
+
+```bash
+npm install -g keyhush
+keyhush init
+```
+
+Or run it straight from GitHub (npm builds it on first run, and Git is needed):
 
 ```bash
 npx github:Ventqe/keyhush init
@@ -77,15 +92,16 @@ to paste.
 Then start chatting:
 
 ```bash
-npx github:Ventqe/keyhush
+npx keyhush
 ```
 
-If you run `keyhush` in a terminal with no config yet, setup starts on its own.
-In a pipe, it stops and tells you to run `keyhush init`.
+If you installed keyhush globally, run `keyhush` instead. If you run either in
+a terminal with no config yet, setup starts on its own. In a pipe, it stops
+and tells you to run `keyhush init`.
 
-> **Release status:** v0.6.0 is on GitHub, not on npm yet. Use
-> `npx github:Ventqe/keyhush` (npm builds it on first run). After the owner
-> publishes to npm, `npx keyhush` and `npm install -g keyhush` will work too.
+> **Release status:** v0.6.1. Install from npm with `npx keyhush` or
+> `npm install -g keyhush`, or run `npx github:Ventqe/keyhush` straight from
+> the repository.
 
 ## Install without Node.js
 
@@ -109,8 +125,9 @@ curl -fsSL https://raw.githubusercontent.com/Ventqe/keyhush/main/install.sh | sh
 When setup finishes, keyhush starts. On the first run, setup starts on its own
 if there is no config yet. To start keyhush again later, run the same command.
 
-Already have Node.js 20.3 or newer? Use the `npx` commands in
-[Start in three steps](#start-in-three-steps).
+Already have Node.js 20.3 or newer? You do not need this installer. Run
+`npx keyhush`, or install it globally with `npm install -g keyhush`. The `npx`
+commands in [Start in three steps](#start-in-three-steps) also work.
 
 ## Why keyhush
 
