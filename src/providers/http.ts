@@ -83,7 +83,6 @@ export async function sendFetch(
     timedOut = true;
     timeout.abort();
   }, timeoutMs);
-  timer.unref?.();
 
   const combined = signal ? AbortSignal.any([signal, timeout.signal]) : timeout.signal;
   let response: Response;
