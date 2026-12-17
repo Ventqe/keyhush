@@ -80,7 +80,7 @@ Useful scripts:
 
 - Keep the prompt text plain and short. Add commands to `/help`.
 - Use `describeError` or `redactText` for anything derived from an error or external text. Do not write raw errors to the terminal.
-- Keep non-TTY (piped) mode working. Prompting must require a TTY and must neither echo a secret nor leave it in output. Check that raw mode is set before the prompt is shown.
+- Keep non-TTY (piped) mode working. Prompting must require a TTY and must never echo a secret.
 - Check `NO_COLOR=1` and `TERM=dumb` output. Colors are optional; information must not depend on them.
 
 ### Documentation
