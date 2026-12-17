@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-17
+
+### Added
+
+- `/compare`: send one question to two models at once. Use `/compare a | b` to remember a pair, `/compare providerA:modelA, providerB:modelB :: question` for an explicit pair, or `/compare question` with the remembered pair or the current model plus another ready model. Answers appear one after another, clearly labelled, then a summary shows time, token usage, estimated cost per model and which was faster. Clear errors when a provider, key or model is not set up. Each completed call counts in `/cost`.
+- `/duo`: one writer model answers, then a checker model reviews for mistakes and gives a verdict and fixes. `/duo writer | checker` remembers the pair; `/duo writer | checker :: task` runs an explicit pair; `/duo task` reuses the remembered pair or a sensible default. Both stages are shown clearly, and each completed call counts in `/cost`.
+- `/swarm`: send a task to three or more models in parallel, then one merger model combines the best parts into one final answer. Workers can be remembered with `/swarm m1 | m2 | m3` (or a provider-qualified comma list, with optional `-> merger`); `/swarm m1, m2, m3 :: task` runs an explicit set and remembers the workers (and merger if given); `/swarm task` uses remembered or default ready models. Before any request keyhush shows input/output token and cost estimates for every worker and the merger and asks `Run? [y/N]`. Each reply is shown as a collapsed preview, then the merged answer. If a worker fails while answering, the others continue, the failed model is named, and the merger uses the successful replies. Each completed call counts in `/cost`. Spend cap warnings appear in the estimate, and `y` to `Run? [y/N]` is also the go-ahead to pass a cap.
+- `/undo`: remove your last message and assistant reply from the conversation history so the next message goes out as if that exchange never happened. Works after normal messages and after `/compare`, `/duo` or `/swarm` (removes the whole exchange) and says what was removed. `/clear` resets undo history.
+- Optional non-secret `multi` preferences in `config.json` remember chosen `provider:model` targets. No keys or secrets are stored.
+- Tests for multi-model command parsing, config validation, `/compare`, `/duo`, `/swarm` (cost estimate before running, `Run? [y/N]`, one failing model continuing), `/undo` state, and CLI help, using fake keys and mocked providers.
+
+### Changed
+
+- Version bumped to 0.4.0.
+- README command tables, multi-model and undo sections, privacy notes, tested notes and Coming next updated for v0.4.0.
+
+### Notes
+
+- v0.4.0 was checked with local tests, mocked providers and a terminal smoke test against a local mock provider. Real multi-model requests and live provider accounts were not exercised here. Pricing figures are rough editable estimates, not live billing.
+
 ## [0.3.0] - 2026-12-17
 
 ### Added
