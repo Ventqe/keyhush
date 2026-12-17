@@ -1,5 +1,6 @@
 import { runChat } from './commands/chat.js';
 import { runInit } from './commands/init.js';
+import { runPipeCommand } from './commands/pipe.js';
 import { runServeCommand } from './commands/serve.js';
 import { getTheme, loadConfig, saveConfig, type Config } from './config/config.js';
 import { createKeyStore } from './config/key-store.js';
@@ -13,12 +14,14 @@ import { TerminalPrompter } from './ui/prompt.js';
 import { createStyle, type Style } from './ui/style.js';
 import { APP_NAME, VERSION } from './version.js';
 
-function helpText(): string {
+export function helpText(): string {
   return `${APP_NAME} v${VERSION} — private, bring-your-own-key AI chat for the terminal
 
 Usage
   keyhush                 Start chatting (runs guided setup on first use)
   keyhush chat            Start chatting
+  keyhush "<prompt>"      One-shot: send one prompt and print the reply
+  keyhush ... | keyhush  One-shot: send piped text as the prompt
   keyhush serve           Phone chat page through this PC (this PC only by default)
   keyhush init            Guided setup: choose provider, paste a key (hidden), pick a model
   keyhush login           Alias for init
@@ -26,12 +29,27 @@ Usage
   keyhush --version       Show version
   keyhush --help          Show this help
 
+Pipe / one-shot mode
+  git diff | keyhush "review this"
+  echo "explain this" | keyhush
+  keyhush "summarise README.md"
+  Piped stdin (if any) and the prompt are sent once. The reply streams to stdout,
+  then keyhush exits. Exit codes: 0 success, 1 error, 2 nothing to send.
+  It uses the configured provider, key and model and never prompts for a key.
+  If setup is missing it stops with a clear error.
+  The spinner goes to stderr only when stdout is a terminal, so piped output is
+  plain text. Project memory (KEYHUSH.md) is included and your spend cap applies.
+
 Serve options
   keyhush serve --lan          Listen on your local network (off by default)
   keyhush serve --host <addr>  Bind one address (default 127.0.0.1)
   keyhush serve --port <n>     Port to listen on (default 7575)
   LAN mode uses plain HTTP and is not encrypted on Wi-Fi. Use a trusted Wi-Fi or
   Tailscale outside home. Never expose the port to the internet.
+
+Project memory
+  If KEYHUSH.md exists in this folder or a parent folder, keyhush reads it and
+  adds it as context for chat and pipe mode. Use /memory and /memory init in chat.
 
 Providers
   openai, anthropic, gemini, groq, openrouter, ollama, custom
@@ -42,7 +60,7 @@ Environment
   KEYHUSH_CUSTOM_API_KEY       Key for a custom endpoint (optional)
   KEYHUSH_CONFIG_DIR           Config folder (refused if it is inside a Git repo)
 
-Inside chat, type /help for commands.
+Inside chat, type /help for commands, including /memory, /image and /cost.
 `;
 }
 
@@ -170,8 +188,19 @@ export async function runCli(argv: readonly string[]): Promise<number> {
     return 0;
   }
 
-  const command = (args[0] ?? 'chat').toLowerCase();
+  const first = args[0];
   try {
+    // No arguments: chat in a terminal, one-shot from piped stdin.
+    if (first === undefined) {
+      if (process.stdin.isTTY) return await runChatCommand();
+      return await runPipeCommand('');
+    }
+    if (first.startsWith('-')) {
+      process.stderr.write(`error: unknown option: ${first}\n\n${helpText()}`);
+      return 2;
+    }
+
+    const command = first.toLowerCase();
     switch (command) {
       case 'chat':
         return await runChatCommand();
@@ -184,8 +213,8 @@ export async function runCli(argv: readonly string[]): Promise<number> {
       case 'forget':
         return await runLogoutCommand(args[1]);
       default:
-        process.stderr.write(`error: unknown command: ${args[0]}\n\n${helpText()}`);
-        return 2;
+        // Anything else is a one-shot prompt: `keyhush "review this"`.
+        return await runPipeCommand(args.join(' '));
     }
   } catch (error) {
     printError(createStyle(process.stderr, process.env), error, (text) => process.stderr.write(text));

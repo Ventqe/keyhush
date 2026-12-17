@@ -2,7 +2,7 @@ import { ProviderError } from '../errors.js';
 import { PROVIDERS, joinUrl } from './catalog.js';
 import { asStreamError, parseJsonResponse, readTextLimited, sendFetch, throwHttpError } from './http.js';
 import { readSse } from './stream.js';
-import type { ChatRequest, FetchLike, ModelInfo, ModelListRequest, Provider, TextHandler } from './types.js';
+import type { ChatMessage, ChatRequest, FetchLike, ModelInfo, ModelListRequest, Provider, TextHandler } from './types.js';
 
 /** Current Anthropic API version from the official docs (checked 2026-12-16). */
 export const ANTHROPIC_VERSION = '2026-10-21';
@@ -61,7 +61,21 @@ export function createAnthropicProvider(fetchImpl: FetchLike): Provider {
           body: JSON.stringify({
             model: request.model,
             max_tokens: ANTHROPIC_MAX_TOKENS,
-            messages: request.messages.map((message) => ({ role: message.role, content: message.content })),
+            messages: request.messages.map((message: ChatMessage) => {
+              if (!message.images || message.images.length === 0) {
+                return { role: message.role, content: message.content };
+              }
+              return {
+                role: message.role,
+                content: [
+                  ...message.images.map((image) => ({
+                    type: 'image',
+                    source: { type: 'base64', media_type: image.mimeType, data: image.dataBase64 },
+                  })),
+                  { type: 'text', text: message.content },
+                ],
+              };
+            }),
             stream: true,
           }),
         },
@@ -87,6 +101,19 @@ export function createAnthropicProvider(fetchImpl: FetchLike): Provider {
             const errorObject = isRecord(parsed.error) ? parsed.error : parsed;
             const message = typeof errorObject.message === 'string' ? errorObject.message : 'Unknown error';
             throw new ProviderError(`Anthropic reported an error: ${message}`, { kind: 'stream' });
+          }
+
+          if (request.onUsage && parsed.type === 'message_start' && isRecord(parsed.message) && isRecord(parsed.message.usage)) {
+            const inputTokens = parsed.message.usage.input_tokens;
+            if (typeof inputTokens === 'number' && Number.isFinite(inputTokens) && inputTokens >= 0) {
+              request.onUsage({ promptTokens: inputTokens });
+            }
+          }
+          if (request.onUsage && parsed.type === 'message_delta' && isRecord(parsed.usage)) {
+            const outputTokens = parsed.usage.output_tokens;
+            if (typeof outputTokens === 'number' && Number.isFinite(outputTokens) && outputTokens >= 0) {
+              request.onUsage({ completionTokens: outputTokens });
+            }
           }
 
           if (parsed.type === 'content_block_delta' && isRecord(parsed.delta)) {

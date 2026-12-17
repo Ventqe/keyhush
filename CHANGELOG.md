@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
 ### Added
 
 - Claude Code-style terminal experience while keyhush stays a general chat for any AI model:
@@ -14,7 +16,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Thinking spinner with an animated mark and one random word per request: Simmering…, Cooking…, Thinking…, Brewing…, Hushing…, Marinating…, Whipping something up…, Percolating…. Stops on the first token, on error and on Ctrl+C, and stays off when stdout is not a TTY.
   - Streamed markdown replies with colour for headings, bold, italic, inline code, code blocks, lists, quotes and links. Uses a small built-in renderer (no new dependency), flushes cleanly and keeps non-TTY output plain.
   - `/theme [hush|dark|light|plain]` command saved in the user config. The default is the hush teal theme; `/status` shows the current theme.
+- One-shot pipe mode: `git diff | keyhush "review this"`, `echo "explain this" | keyhush` and `keyhush "summarise README.md"` send piped stdin plus the prompt once, stream the reply to stdout and exit. Exit code `0` is success, `1` is an error and `2` means nothing to send. The spinner goes to stderr only when stdout is a terminal; piped output is plain text. It never starts the chat screen or runs setup, uses the configured provider, key and model, includes `KEYHUSH.md`, and applies the spend cap. Missing setup stops with a clear error.
+- Project memory: a `KEYHUSH.md` file in the current folder or a parent folder (up to 16 KB) is read and added as context in chat and pipe mode. `/memory` shows whether one is loaded and where it is, and `/memory init` creates a starter `KEYHUSH.md` without overwriting an existing file. `/status` shows a short `memory` line.
+- `/image <path>` in chat: attaches one local PNG, JPEG, GIF or WebP image (up to 5 MB, checked from file contents) to the next message. Provider-specific image parts for OpenAI, Anthropic, Google Gemini, OpenRouter, Ollama and custom OpenAI-compatible endpoints; Groq gives a friendly error. `/clear` removes an attached image.
+- `/cost` and spend cap: `/cost` shows estimated session tokens and estimated cost from a small editable pricing table (`src/cost/pricing.ts`). `/cost cap 0.50` sets a per-provider cap in the provider's currency (plain numbers; USD/GBP shown), saved in `config.json`; `/cost cap off` clears it. Before each request keyhush estimates the cost and, if the cap would be passed, stops with a clear message and asks in interactive chat before going over. Pipe mode cannot ask and refuses. Unknown prices are labelled unknown, and nothing secret is stored.
+- `keyhush --help` documents pipe mode, project memory and the new chat commands.
 - Tests for spinner word selection and stop, theme selection and config validation, input box fallback and multi-line keys, markdown rendering and streaming, banner output, and plain non-TTY chat output (fake providers only).
+- Tests for pipe mode, memory discovery and starter file, image checks and provider image payloads, pricing lookup and spend caps, chat `/memory`, `/image` and `/cost` flows (including ask-before-over), and CLI routing, all with fake keys and mocked providers.
+
+### Changed
+
+- Version bumped to 0.3.0.
+- README command tables, privacy table, tested notes and Coming next updated for v0.3.0.
+
+### Notes
+
+- Pricing in `src/cost/pricing.ts` is a rough, editable estimate table, not live billing. Edit it if your provider's prices differ. Token counts and costs are labelled as estimates where they are counted locally, and unknown prices are labelled unknown.
+- Images are read from local disk, kept in memory and sent only to the chosen provider with the next message. The 5 MB limit is per image.
+- v0.3.0 was checked with local tests, mocked providers and a terminal smoke test against a mock server. Real vision requests, live provider usage reporting and real bills were not exercised here.
 
 ## [0.2.0] - 2026-12-17
 

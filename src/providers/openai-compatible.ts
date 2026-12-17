@@ -3,7 +3,7 @@ import type { Secret } from '../security/secrets.js';
 import { PROVIDERS, joinUrl } from './catalog.js';
 import { asStreamError, parseJsonResponse, readTextLimited, sendFetch, throwHttpError } from './http.js';
 import { readSse } from './stream.js';
-import type { FetchLike, ModelInfo, ModelListRequest, Provider, ProviderId, TextHandler, ChatRequest } from './types.js';
+import type { ChatMessage, ChatUsage, FetchLike, ModelInfo, ModelListRequest, Provider, ProviderId, TextHandler, ChatRequest } from './types.js';
 
 interface CompatConfig {
   id: ProviderId;
@@ -40,6 +40,40 @@ function nonStreamContent(data: unknown): string {
   return typeof first.message.content === 'string' ? first.message.content : '';
 }
 
+/** Map a chat message to the OpenAI-compatible shape, with image parts when present. */
+function apiMessage(message: ChatMessage): Record<string, unknown> {
+  if (message.images && message.images.length > 0) {
+    return {
+      role: message.role,
+      content: [
+        { type: 'text', text: message.content },
+        ...message.images.map((image) => ({
+          type: 'image_url',
+          image_url: { url: `data:${image.mimeType};base64,${image.dataBase64}` },
+        })),
+      ],
+    };
+  }
+  return { role: message.role, content: message.content };
+}
+
+/** Read an OpenAI-style usage object. Returns null when it is missing or malformed. */
+function usageFrom(data: unknown): ChatUsage | null {
+  if (!isRecord(data) || !isRecord(data.usage)) return null;
+  const raw = data.usage;
+  const usage: ChatUsage = {};
+  if (typeof raw.prompt_tokens === 'number' && Number.isFinite(raw.prompt_tokens) && raw.prompt_tokens >= 0) {
+    usage.promptTokens = raw.prompt_tokens;
+  }
+  if (typeof raw.completion_tokens === 'number' && Number.isFinite(raw.completion_tokens) && raw.completion_tokens >= 0) {
+    usage.completionTokens = raw.completion_tokens;
+  }
+  if (typeof raw.total_tokens === 'number' && Number.isFinite(raw.total_tokens) && raw.total_tokens >= 0) {
+    usage.totalTokens = raw.total_tokens;
+  }
+  return Object.keys(usage).length > 0 ? usage : null;
+}
+
 /**
  * Chat via POST <base>/chat/completions with stream: true.
  * Used by OpenAI, Groq, OpenRouter and custom OpenAI-compatible endpoints.
@@ -67,6 +101,15 @@ export async function openAiCompatibleChat(
   };
   if (apiKey) headers.Authorization = `Bearer ${apiKey.reveal()}`;
 
+  const body: Record<string, unknown> = {
+    model: request.model,
+    messages: request.messages.map(apiMessage),
+    stream: true,
+  };
+  // OpenAI, Groq and OpenRouter send token usage in a final chunk when asked.
+  // Custom gateways often reject the field, so they are left unchanged.
+  if (id !== 'custom') body.stream_options = { include_usage: true };
+
   const response = await sendFetch(
     fetchImpl,
     label,
@@ -74,11 +117,7 @@ export async function openAiCompatibleChat(
     {
       method: 'POST',
       headers,
-      body: JSON.stringify({
-        model: request.model,
-        messages: request.messages.map((message) => ({ role: message.role, content: message.content })),
-        stream: true,
-      }),
+      body: JSON.stringify(body),
     },
     request.signal,
   );
@@ -98,6 +137,8 @@ export async function openAiCompatibleChat(
     if (errorMessage) throw new ProviderError(`${label} reported an error: ${errorMessage}`, { kind: 'stream' });
     const content = nonStreamContent(data);
     if (content) onText(content);
+    const usage = usageFrom(data);
+    if (usage && request.onUsage) request.onUsage(usage);
     return;
   }
 
@@ -116,6 +157,9 @@ export async function openAiCompatibleChat(
 
       const errorMessage = eventError(parsed);
       if (errorMessage) throw new ProviderError(`${label} reported an error: ${errorMessage}`, { kind: 'stream' });
+
+      const usage = usageFrom(parsed);
+      if (usage && request.onUsage) request.onUsage(usage);
 
       const choices = isRecord(parsed) && Array.isArray(parsed.choices) ? parsed.choices : [];
       const first = choices[0];

@@ -6,9 +6,11 @@ import {
   canSelectProvider,
   createDefaultConfig,
   getActiveModel,
+  getCostCap,
   loadConfig,
   saveConfig,
   validateConfig,
+  withCostCap,
   withModel,
   withProvider,
 } from '../src/config/config.js';
@@ -145,6 +147,67 @@ test('getActiveModel and canSelectProvider enforce custom and Ollama setup', () 
   delete bare.models.ollama;
   assert.equal(canSelectProvider(bare, 'ollama').ok, false);
   assert.equal(canSelectProvider(config, 'openai').ok, true);
+});
+
+test('validateConfig and withCostCap accept, clean and remove per-provider spend caps', () => {
+  const clean = validateConfig({
+    version: 1,
+    provider: 'openai',
+    models: { openai: 'gpt-6-luna' },
+    costCaps: { openai: 0.5, groq: 5, openrouter: 1000000 },
+  });
+  assert.deepEqual(clean.costCaps, { openai: 0.5, groq: 5, openrouter: 1000000 });
+  assert.equal(getCostCap(clean, 'openai'), 0.5);
+  assert.equal(getCostCap(clean, 'gemini'), undefined);
+
+  const empty = validateConfig({ version: 1, provider: 'openai', models: {}, costCaps: {} });
+  assert.equal(empty.costCaps, undefined);
+
+  for (const bad of [
+    null,
+    [],
+    'nope',
+    { openai: '0.5' },
+    { mystery: 1 },
+    { openai: 0 },
+    { openai: -1 },
+    { openai: 1000000.01 },
+    { openai: Number.POSITIVE_INFINITY },
+    { openai: Number.NaN },
+  ]) {
+    assert.throws(
+      () => validateConfig({ version: 1, provider: 'openai', models: {}, costCaps: bad }),
+      ConfigError,
+      `expected invalid costCaps to fail: ${JSON.stringify(bad)}`,
+    );
+  }
+
+  const base = createDefaultConfig();
+  const snapshot = JSON.stringify(base);
+  const withCap = withCostCap(base, 'openai', 0.5);
+  assert.equal(withCap.costCaps?.openai, 0.5);
+  assert.equal(getCostCap(withCap, 'openai'), 0.5);
+  assert.equal(JSON.stringify(base), snapshot);
+  assert.equal(base.costCaps, undefined);
+
+  const twoCaps = withCostCap(withCap, 'groq', 2);
+  assert.equal(twoCaps.costCaps?.openai, 0.5);
+  assert.equal(twoCaps.costCaps?.groq, 2);
+
+  const removed = withCostCap(twoCaps, 'openai', undefined);
+  assert.equal(getCostCap(removed, 'openai'), undefined);
+  assert.equal(getCostCap(removed, 'groq'), 2);
+
+  const zeroRemoved = withCostCap(twoCaps, 'groq', 0);
+  assert.equal(getCostCap(zeroRemoved, 'groq'), undefined);
+  const negativeRemoved = withCostCap(twoCaps, 'groq', -3);
+  assert.equal(getCostCap(negativeRemoved, 'groq'), undefined);
+
+  const none = withCostCap(withCap, 'openai', 0);
+  assert.equal(none.costCaps, undefined);
+  assert.throws(() => withCostCap(base, 'openai', 1_000_001), ConfigError);
+  assert.throws(() => withCostCap(base, 'openai', Number.NaN), ConfigError);
+  assert.throws(() => withCostCap(base, 'openai', Number.POSITIVE_INFINITY), ConfigError);
 });
 
 test('package.json version and src/version.ts stay in sync with semver', async () => {
