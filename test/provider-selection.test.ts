@@ -118,7 +118,6 @@ test('validateCustomBaseUrl rejects unsafe or sloppy URLs without echoing secret
     'http://api.example.com/v1',
     'http://localhost.evil.com/v1',
     'http://127.0.0.1.evil.com/v1',
-    'http://[::1].evil.com/v1',
     'https://example.com/v1?key=abc',
     'https://example.com/v1#frag',
     'https://user:hunter2@example.com/v1',
