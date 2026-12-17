@@ -7,6 +7,14 @@ import type { ConfigPaths } from './paths.js';
 
 export const CONFIG_VERSION = 1 as const;
 
+export interface MultiModelConfig {
+  /** Remembered canonical "provider:model" targets. */
+  compare?: string[];
+  duo?: string[];
+  swarm?: string[];
+  swarmMerger?: string;
+}
+
 export interface Config {
   version: typeof CONFIG_VERSION;
   provider: ProviderId;
@@ -18,6 +26,8 @@ export interface Config {
   theme?: ThemeName;
   /** Optional per-provider spend caps in the provider's currency. Non-secret. */
   costCaps?: Partial<Record<ProviderId, number>>;
+  /** Remembered model choices for /compare, /duo and /swarm. Never stores keys. */
+  multi?: MultiModelConfig;
 }
 
 export function createDefaultConfig(): Config {
@@ -31,6 +41,73 @@ export function createDefaultConfig(): Config {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+const INVALID_MULTI_MESSAGE = 'The config file has an invalid multi-model setting. Use /compare, /duo or /swarm in chat to set it.';
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
+
+/** Validate and normalize one canonical provider:model target. */
+function normalizeModelTarget(value: unknown, errorMessage = INVALID_MULTI_MESSAGE): string {
+  if (typeof value !== 'string') throw new ConfigError(errorMessage);
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 320 || CONTROL_CHARS_RE.test(trimmed)) {
+    throw new ConfigError(errorMessage);
+  }
+  const colon = trimmed.indexOf(':');
+  if (colon <= 0) throw new ConfigError(errorMessage);
+  const provider = trimmed.slice(0, colon);
+  if (!isProviderId(provider)) throw new ConfigError(errorMessage);
+  const model = trimmed.slice(colon + 1).trim();
+  if (!model || model.length > 300 || CONTROL_CHARS_RE.test(model)) {
+    throw new ConfigError(errorMessage);
+  }
+  const normalized = `${provider}:${model}`;
+  if (normalized.length > 320) throw new ConfigError(errorMessage);
+  return normalized;
+}
+
+function normalizeMultiList(
+  value: unknown,
+  minLength: number,
+  maxLength: number | undefined,
+  errorMessage: string,
+): string[] {
+  if (!Array.isArray(value)) throw new ConfigError(errorMessage);
+  if (value.length < minLength || (maxLength !== undefined && value.length > maxLength)) {
+    throw new ConfigError(errorMessage);
+  }
+  return value.map((entry) => normalizeModelTarget(entry, errorMessage));
+}
+
+/** Build a clean multi config object, leaving it undefined when every field is empty. */
+function cleanMulti(compare: unknown, duo: unknown, swarm: unknown, swarmMerger: unknown): MultiModelConfig | undefined {
+  const multi: MultiModelConfig = {};
+  if (compare !== undefined) {
+    multi.compare = normalizeMultiList(compare, 2, 2, INVALID_MULTI_MESSAGE);
+  }
+  if (duo !== undefined) {
+    multi.duo = normalizeMultiList(duo, 2, 2, INVALID_MULTI_MESSAGE);
+  }
+  if (swarm !== undefined) {
+    multi.swarm = normalizeMultiList(swarm, 3, undefined, INVALID_MULTI_MESSAGE);
+  }
+  if (swarmMerger !== undefined) {
+    multi.swarmMerger = normalizeModelTarget(swarmMerger);
+  }
+  return Object.keys(multi).length > 0 ? multi : undefined;
+}
+
+function multiPatch(config: Config, patch: Partial<MultiModelConfig>): Config {
+  const merged: MultiModelConfig = { ...(config.multi ?? {}), ...patch };
+  const multi: MultiModelConfig = {};
+  if (merged.compare !== undefined) multi.compare = [...merged.compare];
+  if (merged.duo !== undefined) multi.duo = [...merged.duo];
+  if (merged.swarm !== undefined) multi.swarm = [...merged.swarm];
+  if (merged.swarmMerger !== undefined) multi.swarmMerger = merged.swarmMerger;
+  const next: Config = { ...config };
+  if (Object.keys(multi).length > 0) next.multi = multi;
+  else delete next.multi;
+  return next;
 }
 
 /** Check an unknown value and return a clean Config. Throws ConfigError. */
@@ -98,6 +175,16 @@ export function validateConfig(value: unknown): Config {
     if (Object.keys(caps).length > 0) config.costCaps = caps;
   }
 
+  if (value.multi !== undefined) {
+    if (!isRecord(value.multi)) throw new ConfigError(INVALID_MULTI_MESSAGE);
+    const allowedKeys = new Set(['compare', 'duo', 'swarm', 'swarmMerger']);
+    for (const key of Object.keys(value.multi)) {
+      if (!allowedKeys.has(key)) throw new ConfigError(INVALID_MULTI_MESSAGE);
+    }
+    const multi = cleanMulti(value.multi.compare, value.multi.duo, value.multi.swarm, value.multi.swarmMerger);
+    if (multi) config.multi = multi;
+  }
+
   return config;
 }
 
@@ -161,6 +248,37 @@ export function getTheme(config: Config): ThemeName {
 /** Save a terminal theme in the config. */
 export function withTheme(config: Config, theme: ThemeName): Config {
   return { ...config, theme };
+}
+
+/** Remember a compare pair as canonical provider:model targets. */
+export function withCompareModels(config: Config, models: readonly string[]): Config {
+  const error = 'Compare needs exactly 2 models as provider:model. Use /compare modelA | modelB.';
+  const clean = normalizeMultiList(models, 2, 2, error);
+  return multiPatch(config, { compare: clean });
+}
+
+/** Remember a writer/checker pair as canonical provider:model targets. */
+export function withDuoModels(config: Config, models: readonly string[]): Config {
+  const error = 'Duo needs exactly 2 models as provider:model. Use /duo writer | checker.';
+  const clean = normalizeMultiList(models, 2, 2, error);
+  return multiPatch(config, { duo: clean });
+}
+
+/** Remember swarm worker models and an optional merger target. */
+export function withSwarmModels(config: Config, models: readonly string[], merger?: string): Config {
+  const error = 'Swarm needs at least 3 models as provider:model. Use /swarm modelA, modelB, modelC.';
+  const clean = normalizeMultiList(models, 3, undefined, error);
+  const cleanMerger = merger !== undefined && merger.trim()
+    ? normalizeModelTarget(merger, 'The swarm merger is not valid. Use provider:model.')
+    : undefined;
+  const patch: Partial<MultiModelConfig> = { swarm: clean };
+  if (cleanMerger !== undefined) patch.swarmMerger = cleanMerger;
+  const next = multiPatch(config, patch);
+  if (cleanMerger === undefined && next.multi) {
+    delete next.multi.swarmMerger;
+    if (Object.keys(next.multi).length === 0) delete next.multi;
+  }
+  return next;
 }
 
 /** Largest spend cap allowed in config.json. */
