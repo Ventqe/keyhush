@@ -151,7 +151,7 @@
 
     each(document.querySelectorAll(
       '.maker-note, .start-next, .phone-art, .safety-card, .table-card, .fine-print, ' +
-      '.planned-panel, .tip-bar, .honest-panel, .road-subhead, .terminal-demo, .footer-bottom'
+      '.planned-panel, .planned-note, .tip-bar, .honest-panel, .road-subhead, .road-more, .terminal-demo, .footer-bottom'
     ), function (el) {
       markReveal(el, 'pop', 0);
     });
