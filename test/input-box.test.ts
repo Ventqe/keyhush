@@ -4,6 +4,7 @@ import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { BoxInput, canUseInputBox, createLineInput } from '../src/ui/input-box.js';
 import { ReadlineInput } from '../src/ui/line-input.js';
+import { PlainInput } from '../src/ui/plain-input.js';
 import { createStyle, plainStyle } from '../src/ui/style.js';
 
 class FakeTtyInput extends PassThrough {
@@ -43,6 +44,9 @@ test('canUseInputBox accepts raw-capable TTYs and rejects fallback terminals', (
   assert.equal(canUseInputBox(noRaw, ttyOut, {}), false);
   assert.equal(canUseInputBox(ttyIn, ttyOut, { TERM: 'dumb' }), false);
   assert.equal(canUseInputBox(ttyIn, ttyOut, { KEYHUSH_PLAIN_INPUT: '1' }), false);
+  assert.equal(canUseInputBox(ttyIn, ttyOut, { NO_COLOR: '1' }), false);
+  assert.equal(canUseInputBox(ttyIn, ttyOut, { NO_COLOR: '' }), false);
+  assert.equal(canUseInputBox(ttyIn, ttyOut, {}, { accessible: true }), false);
 });
 
 test('createLineInput falls back to plain readline and supports backslash multi-line input', async () => {
@@ -116,4 +120,58 @@ test('createLineInput picks the box on a TTY and Ctrl+C closes it cleanly', asyn
   assert.equal(await pending, null);
   assert.equal(input.isRaw, false);
   lineInput.close();
+});
+
+test('createLineInput picks PlainInput for accessible mode and NO_COLOR, with no ANSI output', async () => {
+  for (const [env, options] of [
+    [{}, { accessible: true }],
+    [{ NO_COLOR: '1' }, {}],
+    [{ TERM: 'dumb' }, {}],
+  ] as const) {
+    const input = new FakeTtyInput();
+    const output = new FakeTtyOutput();
+    const lineInput = createLineInput(
+      input as unknown as NodeJS.ReadStream,
+      output as unknown as NodeJS.WriteStream,
+      createStyle(output, env, 'hush'),
+      env,
+      options,
+    );
+    assert.ok(lineInput instanceof PlainInput);
+    const pending = lineInput.next('> ');
+    input.write('hi\r');
+    assert.equal(await pending, 'hi');
+    assert.ok(!output.text().includes('\x1b'));
+    lineInput.close();
+  }
+});
+
+test('BoxInput Tab completes commands and arguments, and shows suggestions when several match', async () => {
+  const input = new FakeTtyInput();
+  const output = new FakeTtyOutput();
+  const box = new BoxInput(
+    input as unknown as NodeJS.ReadStream,
+    output as unknown as NodeJS.WriteStream,
+    plainStyle,
+    { completion: { targets: ['openai:gpt-6-luna', 'groq:llama-5'] } },
+  );
+
+  const first = box.next();
+  input.write('/the\t');
+  input.write('con\t');
+  assert.ok(output.text().includes('/theme contrast '));
+  input.write('\r');
+  assert.equal(await first, '/theme contrast ');
+
+  const second = box.next();
+  input.write('/compare openai:gpt\t| gro\t\r');
+  assert.equal(await second, '/compare openai:gpt-6-luna | groq:llama-5 ');
+
+  const third = box.next();
+  input.write('/s\t');
+  assert.ok(output.text().includes('/status'));
+  assert.ok(output.text().includes('/swarm'));
+  input.write('\x03');
+  assert.equal(await third, null);
+  box.close();
 });

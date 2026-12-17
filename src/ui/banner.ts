@@ -16,10 +16,13 @@ export interface BannerOptions {
   provider: ProviderId;
   model: string | null;
   width?: number;
+  /** Screen reader mode: skip the decorative welcome banner. */
+  accessible?: boolean;
 }
 
 /** Welcome banner for chat start. Compact enough for small terminals. */
 export function renderBanner(style: Style, options: BannerOptions): string {
+  if (options.accessible || style.accessible) return '';
   const width = options.width && options.width > 0 ? options.width : 80;
   const providerLabel = PROVIDERS[options.provider].label;
   const model = options.model ?? '(no model selected)';

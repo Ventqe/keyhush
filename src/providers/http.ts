@@ -30,7 +30,7 @@ function mapNetworkError(
   if (timedOut) {
     return new ProviderError(
       `${providerLabel} did not respond within ${Math.round(timeoutMs / 1000)} seconds.`,
-      { kind: 'timeout', hint: 'Check your connection and the endpoint, then try again.' },
+      { kind: 'timeout', hint: 'Check your connection and the endpoint, then try again.', provider: providerLabel },
     );
   }
   if (isAbortError(error)) return new RequestAbortedError();
@@ -52,12 +52,14 @@ function mapNetworkError(
     return new ProviderError(`Could not connect to ${providerLabel} at ${hostOf(url)} (${code}).`, {
       kind: isTimeout ? 'timeout' : 'network',
       hint: 'Check your internet connection and the endpoint, then try again.',
+      provider: providerLabel,
     });
   }
 
   return new ProviderError(`Request to ${providerLabel} at ${hostOf(url)} failed.`, {
     kind: 'network',
     hint: 'Check your internet connection and the endpoint, then try again.',
+    provider: providerLabel,
   });
 }
 
@@ -102,7 +104,7 @@ export async function sendFetch(
     }
     throw new ProviderError(
       `${providerLabel} tried to redirect the request. keyhush blocked it so your key stayed on the selected host.`,
-      { kind: 'redirect', hint: 'Use the final endpoint URL directly instead.' },
+      { kind: 'redirect', hint: 'Use the final endpoint URL directly instead.', provider: providerLabel },
     );
   }
 
@@ -171,6 +173,11 @@ export function extractErrorDetail(raw: string): string {
 
 export function classifyHttpError(status: number, detail: string): { kind: ProviderErrorKind; hint?: string } {
   const looksLikeKeyProblem = /api[\s_-]?key|unauthori[sz]ed|authentication|invalid.*key|incorrect.*key/i.test(detail);
+  const looksLikeModelProblem =
+    /model_not_found|unknown model|no such model|invalid model|does not have the model/i.test(detail) ||
+    /\bmodel\b.{0,80}\b(?:not found|does not exist|doesn't exist|is not available|not available|is invalid|not supported|unknown|invalid)\b/i.test(
+      detail,
+    );
 
   if ((status === 400 || status === 401 || status === 403) && looksLikeKeyProblem) {
     return {
@@ -182,6 +189,12 @@ export function classifyHttpError(status: number, detail: string): { kind: Provi
     return {
       kind: 'auth',
       hint: 'Check your API key. Run `keyhush init` to save a new one, or update the environment variable.',
+    };
+  }
+  if ((status === 400 || status === 404 || status === 422) && looksLikeModelProblem) {
+    return {
+      kind: 'missing_model',
+      hint: 'Check the model ID with /models, then set it with /model <id>.',
     };
   }
   if (status === 404) {
@@ -205,13 +218,31 @@ export function classifyHttpError(status: number, detail: string): { kind: Provi
   return { kind: 'http' };
 }
 
+function modelFromDetail(detail: string): string | undefined {
+  const after = detail.match(/\bmodel\s*[:=]\s*([A-Za-z0-9][\w.:/@-]{0,120})/i);
+  if (after?.[1]) return after[1];
+  const quoted = detail.match(/model\s+["'`]([^"'`\s]{1,120})["'`]/i);
+  if (quoted?.[1]) return quoted[1];
+  const plain = detail.match(
+    /model\s+([A-Za-z0-9][\w.:/@-]{0,120})\s+(?:was\s+|is\s+)?(?:not found|does not exist|doesn't exist|is not available|not available|is invalid|not supported)/i,
+  );
+  if (plain?.[1]) return plain[1];
+  const reverse = detail.match(
+    /["'`]([^"'`\s]{1,120})["'`]\s+(?:model\s+)?(?:was\s+)?(?:not found|does not exist|doesn't exist)/i,
+  );
+  return reverse?.[1];
+}
+
 export function buildHttpError(providerLabel: string, status: number, detail: string): ProviderError {
   const { kind, hint } = classifyHttpError(status, detail);
   const suffix = detail ? `: ${detail}` : '';
+  const model = kind === 'missing_model' ? modelFromDetail(detail) : undefined;
   return new ProviderError(`${providerLabel} returned HTTP ${status}${suffix}`, {
     kind,
     hint,
     status,
+    provider: providerLabel,
+    ...(model ? { model } : {}),
   });
 }
 
@@ -237,6 +268,7 @@ export function asStreamError(providerLabel: string, error: unknown, signal?: Ab
   return new ProviderError(`${providerLabel} connection was interrupted while streaming.`, {
     kind: 'network',
     hint: 'Check your connection and try again.',
+    provider: providerLabel,
   });
 }
 
@@ -248,6 +280,7 @@ export function parseJsonResponse(providerLabel: string, text: string): unknown 
     throw new ProviderError(`${providerLabel} returned a response keyhush could not read.`, {
       kind: 'stream',
       hint: 'Try again. If it keeps happening, check that the endpoint is OpenAI-compatible.',
+      provider: providerLabel,
     });
   }
 }

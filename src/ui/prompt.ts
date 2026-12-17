@@ -185,7 +185,7 @@ export class TerminalPrompter implements Prompter {
     this.say(question);
     const fallback = choices[defaultIndex];
     choices.forEach((choice, index) => {
-      const marker = index === defaultIndex ? this.style.cyan('❯') : ' ';
+      const marker = index === defaultIndex ? (this.style.accessible ? '>' : this.style.cyan('❯')) : ' ';
       const hint = choice.hint ? `  ${this.style.dim(choice.hint)}` : '';
       this.say(`  ${marker} ${index + 1}) ${choice.label}${hint}`);
     });

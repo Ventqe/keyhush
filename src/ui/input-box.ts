@@ -1,5 +1,8 @@
+import type { CompletionContext } from './completion.js';
+import { getCompletion } from './completion.js';
 import type { LineInput } from './line-input.js';
 import { ReadlineInput } from './line-input.js';
+import { PlainInput } from './plain-input.js';
 import { createStyle, type Style } from './style.js';
 
 export interface InputBoxCapabilities {
@@ -8,33 +11,63 @@ export interface InputBoxCapabilities {
   env?: NodeJS.ProcessEnv;
 }
 
+export interface LineInputOptions {
+  /** Force screen-reader friendly plain input, with no ANSI or redraws. */
+  accessible?: boolean;
+  /** Targets and context used by Tab completion. */
+  completion?: CompletionContext;
+  /** Default prompt for PlainInput. */
+  prompt?: string;
+}
+
 /**
  * True when the terminal can run the rounded input box with raw-mode keys.
- * Piped stdin, missing setRawMode and TERM=dumb fall back to the plain prompt.
+ * Piped stdin, missing setRawMode, NO_COLOR, accessible mode, TERM=dumb and
+ * KEYHUSH_PLAIN_INPUT=1 fall back to plain input.
  */
 export function canUseInputBox(
   input: { isTTY?: boolean; setRawMode?: unknown } = process.stdin,
   output: { isTTY?: boolean } = process.stdout,
   env: NodeJS.ProcessEnv = process.env,
+  options: { accessible?: boolean } = {},
 ): boolean {
   if (!input.isTTY || !output.isTTY) return false;
   if (typeof input.setRawMode !== 'function') return false;
   if (env.TERM === 'dumb') return false;
   if (env.KEYHUSH_PLAIN_INPUT === '1') return false;
+  if (env.NO_COLOR !== undefined) return false;
+  if (options.accessible === true) return false;
   return true;
 }
 
-/** Build the best input for this terminal: box input on a TTY, plain readline otherwise. */
+/** Build the best input for this terminal: box input on a TTY, plain input otherwise. */
 export function createLineInput(
   input: NodeJS.ReadStream = process.stdin,
   output: NodeJS.WriteStream = process.stdout,
   style?: Style,
   env: NodeJS.ProcessEnv = process.env,
+  options: LineInputOptions = {},
 ): LineInput {
-  if (canUseInputBox(input, output, env)) {
-    return new BoxInput(input, output, style ?? createStyle(output, env));
+  const effectiveStyle = style ?? createStyle(output, env);
+  const styleAccessible = Boolean((effectiveStyle as { accessible?: boolean }).accessible);
+  const accessible = options.accessible === true || styleAccessible;
+  const plain = accessible || env.NO_COLOR !== undefined || env.TERM === 'dumb' || env.KEYHUSH_PLAIN_INPUT === '1';
+
+  if (input.isTTY && output.isTTY && plain) {
+    return new PlainInput(input, output, {
+      ...(options.prompt !== undefined ? { prompt: options.prompt } : {}),
+      ...(options.completion !== undefined ? { completion: options.completion } : {}),
+    });
   }
-  return new ReadlineInput(input, output, style ?? createStyle(output, env));
+  if (canUseInputBox(input, output, env, { accessible })) {
+    return new BoxInput(
+      input,
+      output,
+      effectiveStyle,
+      options.completion !== undefined ? { completion: options.completion } : {},
+    );
+  }
+  return new ReadlineInput(input, output, effectiveStyle);
 }
 
 interface VisualRow {
@@ -66,6 +99,8 @@ export class BoxInput implements LineInput {
   private history: string[] = [];
   private historyIndex = -1;
   private historyDraft: string[] = [];
+  private completion: CompletionContext = {};
+  private suggestions: string[] = [];
 
   private readonly onData = (chunk: Buffer | string): void => {
     if (this.closed) return;
@@ -86,10 +121,13 @@ export class BoxInput implements LineInput {
     input: NodeJS.ReadStream = process.stdin,
     output: NodeJS.WriteStream = process.stdout,
     style: Style = createStyle(output),
+    completion: CompletionContext | { completion?: CompletionContext } = {},
   ) {
     this.input = input;
     this.output = output;
     this.style = style;
+    const completionOptions = completion as { completion?: CompletionContext; targets?: readonly string[] };
+    this.completion = completionOptions.completion ?? { ...(completionOptions.targets ? { targets: completionOptions.targets } : {}) };
     input.setEncoding?.('utf8');
     input.on('data', this.onData);
     input.once('end', this.onEnd);
@@ -113,6 +151,7 @@ export class BoxInput implements LineInput {
     this.historyDraft = [];
     this.pending = '';
     this.pasteMode = false;
+    this.suggestions = [];
     return new Promise((resolve) => {
       this.waiting = { resolve };
       this.render();
@@ -121,6 +160,10 @@ export class BoxInput implements LineInput {
 
   onInterrupt(handler: () => void): void {
     this.interruptHandler = handler;
+  }
+
+  setCompletionContext(context: CompletionContext): void {
+    this.completion = context;
   }
 
   close(): void {
@@ -286,7 +329,12 @@ export class BoxInput implements LineInput {
         index++;
         continue;
       }
-      if (ch === '\t' || ch < ' ') {
+      if (ch === '\t') {
+        this.handleCompletion();
+        index++;
+        continue;
+      }
+      if (ch < ' ') {
         index++;
         continue;
       }
@@ -425,7 +473,27 @@ export class BoxInput implements LineInput {
     this.render();
   }
 
+  private handleCompletion(): void {
+    const line = this.buffer.join('');
+    const result = getCompletion(line, this.cursor, this.completion);
+    if (!result.matched) {
+      this.suggestions = [];
+      this.render();
+      return;
+    }
+    if (result.suggestions.length === 1) {
+      this.buffer = Array.from(result.line);
+      this.cursor = result.cursor;
+      this.suggestions = [];
+      this.render();
+      return;
+    }
+    this.suggestions = result.suggestions;
+    this.render();
+  }
+
   private afterEdit(): void {
+    this.suggestions = [];
     if (this.waiting) this.render();
   }
 
@@ -447,6 +515,7 @@ export class BoxInput implements LineInput {
     this.cursor = 0;
     this.historyIndex = -1;
     this.historyDraft = [];
+    this.suggestions = [];
     const waiter = this.waiting;
     this.waiting = null;
     if (waiter) waiter.resolve(value);
@@ -509,6 +578,12 @@ export class BoxInput implements LineInput {
       lines.push(`${this.style.fence('│')} ${prompt}${row.text}${padding} ${this.style.fence('│')}`);
     });
     lines.push(border('╰', '╯'));
+    if (this.suggestions.length > 0) {
+      const label = this.suggestions.join('  ');
+      const maxSuggestionWidth = Math.max(8, boxWidth - 2);
+      const shown = label.length > maxSuggestionWidth ? `${label.slice(0, Math.max(0, maxSuggestionWidth - 1))}…` : label;
+      lines.push(this.style.dim(`  ${shown}`));
+    }
 
     this.clearBox();
     this.output.write(lines.join('\n'));

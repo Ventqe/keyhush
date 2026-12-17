@@ -28,6 +28,7 @@ export interface SpinnerOptions {
   out: (text: string) => void;
   enabled?: boolean;
   style?: Style;
+  accessible?: boolean;
   intervalMs?: number;
   random?: () => number;
   word?: string;
@@ -53,7 +54,8 @@ export class Spinner {
 
   constructor(options: SpinnerOptions) {
     this.out = options.out;
-    this.enabled = options.enabled ?? true;
+    const styleAccessible = (options.style as { accessible?: boolean } | undefined)?.accessible === true;
+    this.enabled = (options.enabled ?? true) && options.accessible !== true && !styleAccessible;
     this.style = options.style ?? plainStyle;
     this.intervalMs = options.intervalMs ?? 120;
     this.word = options.word ?? pickSpinnerWord(options.random);

@@ -19,6 +19,7 @@ It runs on Windows, macOS and Linux, with Node.js 20.3+ and Git.
 <p align="center">
   <a href="https://keyhush.null30627.workers.dev"><strong>Website</strong></a> ·
   <a href="#use-it-from-your-phone"><strong>Phone</strong></a> ·
+  <a href="#accessibility"><strong>Accessibility</strong></a> ·
   <a href="#free-ways-to-use-it"><strong>Free ways</strong></a> ·
   <a href="#privacy-and-security"><strong>Security</strong></a> ·
   <a href="#coming-next"><strong>Coming next</strong></a>
@@ -76,7 +77,7 @@ npx github:Ventqe/keyhush
 If you run `keyhush` in a terminal with no config yet, setup starts on its own.
 In a pipe, it stops and tells you to run `keyhush init`.
 
-> **Release status:** v0.4.0 is on GitHub, not on npm yet. Use
+> **Release status:** v0.5.0 is on GitHub, not on npm yet. Use
 > `npx github:Ventqe/keyhush` (npm builds it on first run). After the owner
 > publishes to npm, `npx keyhush` and `npm install -g keyhush` will work too.
 
@@ -201,27 +202,29 @@ change the model with `/model`.
 Free tiers change. Check the provider's docs before you rely on one. Use
 `/models` to see what your key can access today.
 
-## What you can do today (v0.4.0)
+## What you can do today (v0.5.0)
 
 Simple by default. Start with `keyhush init`, then `keyhush`, and chat. The rest
 is there when you want it.
 
 The terminal has a small welcome banner, a rounded input box, a thinking spinner
 with words like Simmering…, and streamed markdown replies with colour. Pick a
-look with `/theme hush`, `/theme dark`, `/theme light` or `/theme plain`. The
-default is hush teal.
+look with `/theme hush`, `/theme dark`, `/theme light`, `/theme plain` or
+`/theme contrast`. The default is hush teal. Screen reader mode skips the banner
+and input box and prints plain text; see [Accessibility](#accessibility).
 
 From the shell:
 
 | Command | What it does |
 | --- | --- |
 | `keyhush`, `keyhush chat` | Start chatting. In a terminal with no config, setup starts first |
+| `keyhush --accessible`, `keyhush chat --accessible` | Start chatting in screen reader mode: plain line-by-line output, no spinner animations, no box drawing and no ANSI escapes. Also works with `keyhush serve --accessible` and `keyhush init --accessible`; same as `KEYHUSH_ACCESSIBLE=1` and the saved `/a11y on` setting. See [Accessibility](#accessibility) |
 | `keyhush "<prompt>"` | One-shot: send one prompt, stream the reply to stdout, then exit. Does not start the chat screen |
 | `git diff \| keyhush "review this"` | One-shot with piped stdin: send the piped text plus the prompt |
 | `echo "explain this" \| keyhush` | One-shot with piped stdin only: send the piped text as the prompt |
 | `keyhush init`, `keyhush login` | Guided setup: provider, hidden key input, model |
 | `keyhush logout [provider]`, `keyhush forget [provider]` | Remove a saved key from the OS keychain and the fallback file. Default is the active provider. It does not unset environment variables; it names any variable that is still set |
-| `keyhush serve [--lan] [--port N] [--host ADDR]` | Start the phone chat page on this PC. This PC only by default. See [Use it from your phone](#use-it-from-your-phone) |
+| `keyhush serve [--lan] [--port N] [--host ADDR] [--accessible]` | Start the phone chat page on this PC. This PC only by default. `--accessible` prints plain pairing messages without a QR code or colour. See [Use it from your phone](#use-it-from-your-phone) |
 | `keyhush --version`, `keyhush -v`, `keyhush version` | Print the version |
 | `keyhush --help`, `keyhush -h`, `keyhush help` | Print help |
 
@@ -229,12 +232,13 @@ Inside chat:
 
 | Command | What it does |
 | --- | --- |
-| `/help` | Show the command list |
+| `/help` | Show the command list (a plain list with no padded columns in screen reader mode) |
 | `/provider [name]` | List providers and their saved state, or switch provider. Conversation history is kept |
 | `/model [id]` | Show the current model, or set one for this provider. The model is remembered per provider |
 | `/models [all]` | List models. OpenRouter shows free models by default; `/models all` shows paid ones too. Ollama lists installed local models |
-| `/status` | Show provider, model, theme, masked key and its source, endpoint, history size, and the loaded memory file (for example `KEYHUSH.md`) |
-| `/theme [name]` | List themes or switch between `hush`, `dark`, `light` and `plain`. Saved in your config |
+| `/status` | Show provider, model, theme, screen reader mode, masked key and its source, endpoint, history size, and the loaded memory file (for example `KEYHUSH.md`) |
+| `/theme [name]` | List themes or switch between `hush`, `dark`, `light`, `plain` and `contrast`. `contrast` is a high contrast theme for dark and light terminals (alias `high-contrast`). Saved in your config |
+| `/a11y [on\|off]` | Show screen reader mode status, or turn it on or off. Saved in your config. `--accessible` or `KEYHUSH_ACCESSIBLE=1` also turns it on |
 | `/memory [init]` | Show whether a `KEYHUSH.md` memory file is loaded, or create a starter `KEYHUSH.md` in the current folder |
 | `/image <path>` | Attach a local image (PNG, JPEG, GIF or WebP, up to 5 MB) to the next message for vision models |
 | `/cost [cap <amount>\|off]` | Show estimated session tokens and cost, or set or clear a spend cap in the provider's currency (plain number, for example `/cost cap 0.50`) |
@@ -245,17 +249,26 @@ Inside chat:
 | `/clear` | Clear the conversation, undo history and any attached image |
 | `/exit`, `/quit` | Quit |
 
-- `Ctrl+C` while a reply is streaming stops the reply and discards the partial
-  turn. `Ctrl+C` at the prompt or `Ctrl+D` exits.
+- `Ctrl+C` while a reply is streaming stops that reply cleanly and returns to
+  the prompt without exiting keyhush. The partial turn is discarded.
+- `Ctrl+C` at an empty prompt exits keyhush, as before. `Ctrl+D` or the end of
+  piped input also exits.
+- `Tab` completes slash commands and arguments so a keyboard-only user never
+  has to type them in full. It completes command names, theme names, provider
+  IDs, `/a11y on|off`, `/memory init`, `/models all`, `/cost cap`, and configured
+  `provider:model` targets for `/compare`, `/duo` and `/swarm`. With several
+  matches, keyhush lists the choices.
+- `/compare`, `/duo`, `/swarm`, `/undo` and the `/swarm` `Run? [y/N]` prompt
+  all work with the keyboard (`y`, `n` or Enter).
 - A turn is added to history only after the reply completes. A failed or stopped
   turn is not kept.
 - `keyhush chat` still reads piped lines as chat input:
   `printf 'Explain rust ownership\n/exit\n' | keyhush chat`. A bare `keyhush`
   with piped stdin is one-shot mode instead. See the next section.
 
-These are all the slash commands today, including `/theme`, `/memory`, `/image`,
-`/cost`, `/compare`, `/duo`, `/swarm` and `/undo`. `/agent`, `/file` and the
-rest are still planned; see [Coming next](#coming-next).
+These are all the slash commands today, including `/theme`, `/a11y`, `/memory`,
+`/image`, `/cost`, `/compare`, `/duo`, `/swarm` and `/undo`. `/agent`, `/file`
+and the rest are still planned; see [Coming next](#coming-next).
 
 ### Pipe and one-shot mode
 
@@ -276,6 +289,8 @@ keyhush "summarise README.md"
   `keyhush init`.
 - The spinner writes to stderr only when stdout is a terminal. When stdout is
   piped or redirected, the reply is plain text with no spinner and no colour.
+  Screen reader mode (`--accessible`, `KEYHUSH_ACCESSIBLE=1` or `/a11y on`) or
+  `NO_COLOR=1` also turns off the spinner and prints plain text.
 - A `KEYHUSH.md` memory file is included as context, and your spend cap applies.
   In pipe mode there is nobody to ask, so a request that would pass the cap
   stops with an error.
@@ -437,6 +452,77 @@ happened.
   spend already counted stay in `/cost`, and the provider's own logs or billing
   are not changed.
 
+## Accessibility
+
+keyhush stays terminal-first, free and account-free. Normal output is unchanged
+for everyone else. These options make it usable with a screen reader, high
+contrast or no colour, and with the keyboard alone.
+
+### Screen reader mode
+
+Turn it on in any of these ways:
+
+```bash
+keyhush --accessible             # also: keyhush chat --accessible
+keyhush serve --accessible       # plain pairing message, no QR code
+keyhush init --accessible
+KEYHUSH_ACCESSIBLE=1 keyhush     # 0, false, no or off turns it off
+```
+
+Inside chat, `/a11y on` turns screen reader mode on and `/a11y off` turns it
+off. The setting is saved in `config.json`. `/a11y` with no argument shows the
+status. A flag or environment variable overrides the saved setting and says so.
+
+In screen reader mode keyhush:
+
+- turns off animated spinners and live redrawing. Output prints line by line as
+  plain text, wrapped to the terminal width, with no cursor rewrites or
+  reprinting the whole block.
+- emits no ANSI escape codes, skips the welcome banner, box drawing and tables,
+  uses plain labels instead of padded columns and box characters, shows `/help`
+  as a clean list, and wraps replies to the terminal width.
+- applies this to chat replies, `/compare`, `/duo`, `/swarm`, errors, cost cap
+  warnings and `keyhush serve` pairing messages. One-shot/pipe mode uses plain
+  output when the flag or environment variable is set.
+- uses plain-language errors (see below).
+- `TERM=dumb` skips spinner animations automatically, with or without screen
+  reader mode.
+
+### Colour and contrast
+
+- `NO_COLOR=1 keyhush` respects the [NO_COLOR](https://no-color.org/) standard:
+  keyhush emits no ANSI colour, cursor or box escape codes. Any non-empty
+  `NO_COLOR` value disables colour. The plain line input is used instead of the
+  box, and the spinner is turned off.
+- `/theme contrast` (alias `/theme high-contrast`) switches to a high contrast
+theme with explicit foreground and background colours that is readable on dark
+and light terminals. It is saved in your config.
+- `/theme plain` stays for plain output. `/theme hush`, `/theme dark` and
+`/theme light` are unchanged. `/theme` lists all themes.
+
+### Keyboard
+
+- **Ctrl+C during a reply** stops that reply cleanly (the partial turn is
+  discarded) and returns to the prompt without exiting keyhush.
+- **Ctrl+C at an empty prompt** exits keyhush. `Ctrl+D` or the end of piped
+  input also exits.
+- **Tab** completes slash commands and arguments: command names, `/theme`
+  names, `/provider` IDs, `/a11y on|off`, `/memory init`, `/models all`,
+  `/cost cap|off`, and the configured `provider:model` targets for `/compare`,
+  `/duo` and `/swarm` (including after `|`, `,` or `->`). With several
+  matches, keyhush lists the choices.
+- `/compare`, `/duo`, `/swarm`, `/undo` and the `/swarm` `Run? [y/N]` prompt
+  work fully from the keyboard. Type `y` or `yes` to run, `n` or Enter to stop.
+
+### Plain-language errors
+
+Every user-facing error says what went wrong and the next step in the same
+short message, in simple English. Raw JSON, stack traces and raw provider codes
+are replaced with a readable sentence, optionally with cleaned detail after it.
+This covers a missing key, a rejected key, a model that was not found, a
+network failure, a rate limit, Ollama not running, and the spend cap being
+reached.
+
 ## Providers
 
 Default model IDs, endpoints and access labels follow official provider
@@ -579,8 +665,9 @@ What "unavailable" means:
 | Fallback keys | `credentials.json` in the config folder, mode `0600` (on Windows, an ACL that grants only the current user) |
 
 - `config.json` holds only `version`, `provider`, the last model for each
-  provider, an optional `customBaseUrl`, an optional `theme`, optional
-  `costCaps` (spend caps per provider), and optional `multi` model preferences
+  provider, an optional `customBaseUrl`, an optional `theme`, an optional
+  `accessible` screen reader setting, optional `costCaps` (spend caps per
+  provider), and optional `multi` model preferences
   for `/compare`, `/duo` and `/swarm` (canonical `provider:model` strings). It
   never holds keys, tokens, transcripts or images.
 - The fallback file is plaintext. It exists only for systems without a working
@@ -630,7 +717,7 @@ What "unavailable" means:
 Please report security problems privately. Read [SECURITY.md](SECURITY.md) for
 the reporting steps, design notes, known limits and scope.
 
-## What is tested in 0.4.0
+## What is tested in 0.5.0
 
 - Automated tests cover key masking and redaction, config validation, the repo
   and symlink guard, key lookup order, keychain-unavailable fallback,
@@ -662,6 +749,15 @@ the reporting steps, design notes, known limits and scope.
   and command refusal, phone commands, per-session history, streaming, and that
   no key or masked key appears in server responses or logs. The built-in QR
   encoder was checked with an external decoder during development.
+- v0.5.0 tests with fake keys and mocked providers cover screen reader mode
+  (`--accessible`, `KEYHUSH_ACCESSIBLE=1`, `/a11y on|off` saved in config), no
+  ANSI escape codes and no spinner redraw in screen reader mode and with
+  `NO_COLOR=1`, the `contrast` theme, skipping the banner, plain wrapped output
+  and `/help`, Tab completion suggestions, `Ctrl+C` cancelling a streaming reply
+  without exiting keyhush, plain-language errors, keyboard `/swarm`
+  `Run? [y/N]`, `keyhush serve` accessible pairing messages, and pipe mode.
+  A real screen reader, a physical high contrast terminal and live provider
+  accounts were not exercised here.
 - A manual pseudo-terminal smoke test ran the built CLI against a local mock
   OpenAI-compatible server: hidden key input, the fallback file (`0600` file and
   `0700` folder on Linux), streamed replies, multi-turn history, `/models`,
@@ -689,7 +785,7 @@ the reporting steps, design notes, known limits and scope.
 
 ## Coming next
 
-Planned, not in 0.4.0 yet. No dates are promised.
+Planned, not in 0.5.0 yet. No dates are promised.
 
 - **Files and context.** `/file`, `/context`.
 - **Workflow and safety.** `/agent` (asks before each shell command or file
@@ -697,7 +793,7 @@ Planned, not in 0.4.0 yet. No dates are promised.
 - **Sessions and export.** `/resume`, `/export`.
 - **More providers.** DeepSeek, Mistral, xAI, Together, Cerebras, LM Studio,
   llama.cpp, and custom-endpoint presets. A custom OpenAI-compatible URL already
-  works in 0.4.0.
+  works in 0.5.0.
 
 ## Development
 
@@ -729,6 +825,7 @@ Source layout:
 ```text
 src/cli.ts               entry point and crash handlers
 src/app.ts               command routing (chat, pipe/one-shot, serve, init, logout, help, version)
+src/accessibility.ts     screen reader mode resolution (flag, env var and saved config)
 src/commands/            chat session, pipe/one-shot mode, guided setup wizard, serve command
 src/config/              config, paths and repo guard, key store and keychain backend
 src/memory.ts            KEYHUSH.md project memory discovery, starter file and context
@@ -738,7 +835,7 @@ src/cost/                editable price table, token and cost estimates, spend c
 src/providers/           provider catalog, HTTP/SSE/NDJSON handling, provider adapters
 src/security/            masking, Secret wrapper, redaction
 src/serve/               phone web server, pairing and sessions, built-in QR, page assets
-src/ui/                  terminal prompts, line input, colors
+src/ui/                  terminal prompts, line and plain input, completion, wrapping, colors
 test/                    unit tests with fake keys and mocked HTTP
 scripts/                 test runner, secret scanner, hook installer
 assets/                  mascot and README images

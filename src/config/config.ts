@@ -24,6 +24,8 @@ export interface Config {
   customBaseUrl?: string;
   /** Terminal colour theme. Missing means the default hush teal theme. */
   theme?: ThemeName;
+  /** Screen reader mode: plain line by line output, no animation. Non-secret. */
+  accessible?: boolean;
   /** Optional per-provider spend caps in the provider's currency. Non-secret. */
   costCaps?: Partial<Record<ProviderId, number>>;
   /** Remembered model choices for /compare, /duo and /swarm. Never stores keys. */
@@ -36,7 +38,7 @@ export function createDefaultConfig(): Config {
     const defaultModel = PROVIDERS[id].defaultModel;
     if (defaultModel) models[id] = defaultModel;
   }
-  return { version: CONFIG_VERSION, provider: 'openai', models };
+  return { version: CONFIG_VERSION, provider: 'openai', models, accessible: false };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -151,9 +153,16 @@ export function validateConfig(value: unknown): Config {
 
   if (value.theme !== undefined) {
     if (typeof value.theme !== 'string' || !isThemeName(value.theme)) {
-      throw new ConfigError('The config file has an unknown theme. Use /theme in chat to pick hush, dark, light or plain.');
+      throw new ConfigError('The config file has an unknown theme. Use /theme in chat to pick hush, dark, light, plain or contrast.');
     }
     config.theme = value.theme;
+  }
+
+  if (value.accessible !== undefined) {
+    if (typeof value.accessible !== 'boolean') {
+      throw new ConfigError('The config file has an invalid accessibility setting. Use /a11y on or /a11y off in chat.');
+    }
+    config.accessible = value.accessible;
   }
 
   if (value.costCaps !== undefined) {
@@ -248,6 +257,16 @@ export function getTheme(config: Config): ThemeName {
 /** Save a terminal theme in the config. */
 export function withTheme(config: Config, theme: ThemeName): Config {
   return { ...config, theme };
+}
+
+/** True when screen reader mode is saved on. */
+export function getAccessible(config: Config): boolean {
+  return config.accessible === true;
+}
+
+/** Save screen reader mode in the config. */
+export function withAccessible(config: Config, accessible: boolean): Config {
+  return { ...config, accessible };
 }
 
 /** Remember a compare pair as canonical provider:model targets. */

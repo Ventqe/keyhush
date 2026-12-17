@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 import { runCli } from './app.js';
+import { describeError, formatErrorText } from './errors.js';
 import { redactText } from './security/secrets.js';
 
 /**
- * Last line of defense: any unexpected crash prints a redacted error and stack.
- * Keys are masked by redactText, so they cannot appear in crash output.
+ * Last line of defense: any unexpected crash prints one plain, redacted sentence
+ * with a next step. No stack trace or raw provider payload is shown.
+ * Keys are masked by describeError and redactText, so they cannot appear here.
  */
 function crash(error: unknown): never {
-  const raw = error instanceof Error ? `${error.name}: ${error.message}\n${error.stack ?? ''}` : String(error);
-  process.stderr.write(`\nkeyhush hit an unexpected error.\n${redactText(raw)}\n`);
+  const info = describeError(error);
+  const text = redactText(formatErrorText(info));
+  process.stderr.write(`\nkeyhush hit an unexpected error: ${text}\n`);
   process.exit(1);
 }
 

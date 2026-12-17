@@ -99,6 +99,17 @@ test('chunked streaming matches one-shot markdown rendering for every provider',
   assert.equal(fenceStream.flush(), '');
 });
 
+test('plain and screen reader mode render markdown tables without pipes or box drawing', () => {
+  const source = ['| Name | Value |', '| --- | --- |', '| alpha | one |', '| beta | two |'].join('\n');
+  const out = renderMarkdown(source, plainStyle);
+  assert.ok(!out.includes('\x1b['));
+  assert.ok(!out.includes('|'));
+  assert.ok(!/[\u2500-\u257f]/.test(out));
+  assert.ok(out.includes('Name  Value'));
+  assert.ok(out.includes('alpha  one'));
+  assert.ok(out.includes('beta  two'));
+});
+
 test('an unclosed code block flushes as a clean code line', () => {
   const plain = renderMarkdown('```\ncode line', plainStyle);
   assert.equal(plain, '  code line');

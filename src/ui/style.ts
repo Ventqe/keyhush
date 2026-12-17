@@ -1,4 +1,4 @@
-export type ThemeName = 'hush' | 'dark' | 'light' | 'plain';
+export type ThemeName = 'hush' | 'dark' | 'light' | 'plain' | 'contrast';
 
 export interface ThemeInfo {
   name: ThemeName;
@@ -7,13 +7,19 @@ export interface ThemeInfo {
   colors: boolean;
 }
 
-export const THEME_NAMES: readonly ThemeName[] = ['hush', 'dark', 'light', 'plain'];
+export const THEME_NAMES: readonly ThemeName[] = ['hush', 'dark', 'light', 'plain', 'contrast'];
 
 export const THEMES: Record<ThemeName, ThemeInfo> = {
   hush: { name: 'hush', label: 'Hush teal', description: 'Teal accent colours (default)', colors: true },
   dark: { name: 'dark', label: 'Dark', description: 'Bright cyan and blue for dark terminals', colors: true },
   light: { name: 'light', label: 'Light', description: 'Darker colours for light terminals', colors: true },
   plain: { name: 'plain', label: 'Plain', description: 'No colour or styling', colors: false },
+  contrast: {
+    name: 'contrast',
+    label: 'High contrast',
+    description: 'Bold paired colours readable on dark and light terminals',
+    colors: true,
+  },
 };
 
 export function isThemeName(value: string): value is ThemeName {
@@ -26,13 +32,22 @@ export function parseThemeName(input: string): ThemeName | null {
   if (isThemeName(value)) return value;
   if (value === 'default' || value === 'teal' || value === 'hush-teal') return 'hush';
   if (value === 'none' || value === 'no-color' || value === 'no-colour' || value === 'mono') return 'plain';
+  if (value === 'high-contrast' || value === 'highcontrast' || value === 'hc') return 'contrast';
   return null;
+}
+
+export interface StyleOptions {
+  /** Screen reader mode: never emit ANSI escapes. */
+  accessible?: boolean;
 }
 
 export interface Style {
   readonly enabled: boolean;
   readonly theme: ThemeName;
+  /** True when screen reader mode is active for this style. */
+  readonly accessible: boolean;
   withTheme(theme: ThemeName): Style;
+  withAccessible(accessible: boolean): Style;
   bold(text: string): string;
   dim(text: string): string;
   italic(text: string): string;
@@ -132,6 +147,23 @@ const PALETTES: Record<ThemeName, Palette> = {
     quote: '',
     link: '',
   },
+  // Explicit foreground AND background pairs so contrast does not depend on
+  // whether the terminal has a dark or light default background.
+  contrast: {
+    accent: '1;97;44',
+    accent2: '1;97;45',
+    success: '1;30;42',
+    warning: '1;30;43',
+    error: '1;97;41',
+    heading: '1;30;47',
+    subheading: '1;30;47',
+    code: '30;47',
+    codeBlock: '30;47',
+    fence: '1;97;40',
+    bullet: '1;97;44',
+    quote: '30;47',
+    link: '4;1;97;44',
+  },
 };
 
 const plain = (text: string): string => text;
@@ -141,15 +173,19 @@ export function createStyle(
   output: { isTTY?: boolean } = process.stdout,
   env: NodeJS.ProcessEnv = process.env,
   theme: ThemeName = 'hush',
+  options: StyleOptions = {},
 ): Style {
-  const baseEnabled = Boolean(output.isTTY) && env.NO_COLOR === undefined && env.TERM !== 'dumb';
+  const accessible = options.accessible === true;
+  const baseEnabled = Boolean(output.isTTY) && env.NO_COLOR === undefined && env.TERM !== 'dumb' && !accessible;
   const colorsOn = baseEnabled && THEMES[theme].colors;
-  const make = (params: string) => (colorsOn ? (text: string) => `\x1b[${params}m${text}\x1b[0m` : plain);
+  const make = (params: string) => (colorsOn && params ? (text: string) => `\x1b[${params}m${text}\x1b[0m` : plain);
   const palette = PALETTES[theme];
   return {
     enabled: colorsOn,
     theme,
-    withTheme: (next) => createStyle(output, env, next),
+    accessible,
+    withTheme: (next) => createStyle(output, env, next, options),
+    withAccessible: (next) => createStyle(output, env, theme, { ...options, accessible: next }),
     bold: make('1'),
     dim: make('2'),
     italic: make('3'),

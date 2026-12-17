@@ -15,6 +15,8 @@ const HR_RE = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const QUOTE_RE = /^\s{0,3}>[ \t]?(.*)$/;
 const BULLET_RE = /^(\s*)[-*+][ \t]+(.*)$/;
 const ORDERED_RE = /^(\s*)(\d+)[.)][ \t]+(.*)$/;
+const TABLE_ROW_RE = /^\s*\|.*\|\s*$/;
+const TABLE_SEP_RE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/;
 
 const INLINE_PATTERN =
   /(`+)([^`\n]+?)\1|\*\*([^*\n]+?)\*\*|__([^_\n]+?)__|~~([^~\n]+?)~~|\*([^*\n]+?)\*|_([^_\n]+?)_|\[([^\]\n]+)\]\(([^)\s]+)\)/g;
@@ -73,6 +75,20 @@ export function renderMarkdownLine(line: string, style: Style, state: MarkdownSt
   }
 
   if (line.trim() === '') return '';
+
+  // Screen-reader / plain mode: turn markdown table rows into simple text lines
+  // (no pipe grid, no box drawing). Coloured mode keeps the original layout.
+  if (TABLE_ROW_RE.test(line) || TABLE_SEP_RE.test(line)) {
+    if (style.enabled) return line;
+    if (TABLE_SEP_RE.test(line)) return null;
+    const cells = line
+      .trim()
+      .replace(/^\|/, '')
+      .replace(/\|$/, '')
+      .split('|')
+      .map((cell) => renderInline(cell.trim(), style));
+    return cells.join('  ');
+  }
 
   const heading = HEADING_RE.exec(line);
   if (heading) {

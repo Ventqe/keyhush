@@ -3,6 +3,7 @@ import {
   getActiveModel,
   getCostCap,
   getTheme,
+  withAccessible,
   withCompareModels,
   withCostCap,
   withDuoModels,
@@ -25,7 +26,7 @@ import {
   type TokenUsage,
 } from '../cost/cost.js';
 import { lookupPrice, type Currency } from '../cost/pricing.js';
-import { ProviderError, describeError, isAbortError } from '../errors.js';
+import { ProviderError, describeError, formatErrorText, isAbortError, type ErrorInfo } from '../errors.js';
 import {
   formatImageSize,
   imageNotSupportedError,
@@ -52,10 +53,12 @@ import { checkOllama, type OllamaStatus } from '../providers/ollama.js';
 import type { ChatMessage, ModelInfo, Providers, ProviderId } from '../providers/types.js';
 import { redactText } from '../security/secrets.js';
 import { renderBanner } from '../ui/banner.js';
+import type { CompletionContext } from '../ui/completion.js';
 import type { LineInput } from '../ui/line-input.js';
 import { MarkdownStream } from '../ui/markdown.js';
 import { Spinner } from '../ui/spinner.js';
 import { THEME_NAMES, THEMES, parseThemeName, type Style } from '../ui/style.js';
+import { resolveColumns, wrapOutput } from '../ui/wrap.js';
 
 export interface ChatDeps {
   config: Config;
@@ -69,6 +72,15 @@ export interface ChatDeps {
   columns?: number;
   cwd?: string;
   checkOllama?: () => Promise<OllamaStatus>;
+  /** True when --accessible or KEYHUSH_ACCESSIBLE forces screen reader mode on for this run. */
+  accessibleForced?: boolean;
+  /** Optional factory so /a11y can switch the live input between box and plain modes. */
+  recreateInput?: (options: {
+    accessible: boolean;
+    config: Config;
+    style: Style;
+    completion: CompletionContext;
+  }) => LineInput;
 }
 
 interface ReadyTarget {
@@ -114,7 +126,8 @@ const HELP_TEXT = [
   '  /models [all]      List available models (OpenRouter: free models by default)',
   '  /provider [name]   Show or switch provider',
   '  /status            Show provider, model, masked key, endpoint, memory and history size',
-  '  /theme [name]      Show or change the colour theme (hush, dark, light, plain)',
+  '  /theme [name]      Show or change the colour theme (hush, dark, light, plain, contrast)',
+  '  /a11y [on|off]     Turn screen reader mode on or off, and save it',
   '  /memory [init]     Show project memory (KEYHUSH.md) or create a starter file',
   '  /image <path>      Attach a local image to your next message (vision models)',
   '  /cost [cap <amt>]  Show session token usage and estimated cost, or set a spend cap',
@@ -126,9 +139,36 @@ const HELP_TEXT = [
   '  /exit              Quit (alias: /quit)',
   '',
   'Tips',
-  '  Ctrl+C stops a streaming reply. Ctrl+C again (or Ctrl+D) exits.',
+  '  Ctrl+C stops a streaming reply. At an empty prompt, Ctrl+C or Ctrl+D exits.',
+  '  Tab completes slash commands and arguments.',
   '  Keys are never printed in full. /status shows a masked key only.',
   '  /cost cap 0.50 sets a cap in the provider currency; /cost cap off removes it.',
+].join('\n');
+
+const HELP_TEXT_PLAIN = [
+  'keyhush commands',
+  '/help - Show this help',
+  '/model [id] - Show or set the model for this provider',
+  '/models [all] - List available models (OpenRouter: free models by default)',
+  '/provider [name] - Show or switch provider',
+  '/status - Show provider, model, masked key, endpoint, memory and history size',
+  '/theme [name] - Show or change the colour theme (hush, dark, light, plain, contrast)',
+  '/a11y [on|off] - Turn screen reader mode on or off, and save it',
+  '/memory [init] - Show project memory (KEYHUSH.md) or create a starter file',
+  '/image <path> - Attach a local image to your next message (vision models)',
+  '/cost [cap <amount>] - Show session token usage and estimated cost, or set a spend cap',
+  '/compare [question] - Compare 2 models, or set a pair with /compare a | b',
+  '/duo [task] - Writer and checker review, or set a pair with /duo writer | checker',
+  '/swarm [task] - 3 or more models answer, one merges. Shows cost estimate and asks first',
+  '/undo - Remove your last message and reply from history',
+  '/clear - Clear the conversation and any attached image',
+  '/exit - Quit (alias: /quit)',
+  '',
+  'Tips',
+  'Ctrl+C stops a streaming reply. At an empty prompt, Ctrl+C or Ctrl+D exits.',
+  'Tab completes slash commands and arguments.',
+  'Keys are never printed in full. /status shows a masked key only.',
+  '/cost cap 0.50 sets a cap in the provider currency; /cost cap off removes it.',
 ].join('\n');
 
 class ChatSession {
@@ -136,12 +176,16 @@ class ChatSession {
   private readonly keys: Pick<KeyStore, 'get'>;
   private readonly providers: Providers;
   private readonly saveConfig: (config: Config) => Promise<void>;
-  private readonly input: LineInput;
+  private input: LineInput;
+  private readonly rawOut: (text: string) => void;
+  private readonly rawErr: (text: string) => void;
   private readonly out: (text: string) => void;
   private readonly err: (text: string) => void;
   private style: Style;
   private readonly interactive: boolean;
   private readonly cwd: string;
+  private readonly columns: number;
+  private readonly accessibleForced: boolean;
   private readonly history: ChatMessage[] = [];
   private readonly exchanges: string[] = [];
   private readonly costTracker = new SessionCostTracker();
@@ -155,21 +199,53 @@ class ChatSession {
     this.providers = deps.providers;
     this.saveConfig = deps.saveConfig;
     this.input = deps.input;
-    this.out = deps.out;
-    this.err = deps.err;
+    this.rawOut = deps.out;
+    this.rawErr = deps.err;
+    this.out = (text) => this.writeOutText(text, false);
+    this.err = (text) => this.writeOutText(text, true);
     this.style = deps.style;
     this.interactive = deps.input.interactive;
     this.cwd = deps.cwd ?? process.cwd();
+    this.columns = resolveColumns(deps.columns, 80);
+    this.accessibleForced = deps.accessibleForced === true;
   }
 
-  async run(): Promise<void> {
-    this.input.onInterrupt(() => {
+  private writeOutText(text: string, isErr: boolean): void {
+    const write = isErr ? this.rawErr : this.rawOut;
+    if (!this.style.accessible) {
+      write(text);
+      return;
+    }
+    // Screen reader mode: plain text only, wrapped to the terminal width.
+    // eslint-disable-next-line no-control-regex
+    const plain = text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '');
+    write(wrapOutput(plain, this.columns));
+  }
+
+  private bindInterrupt(input: LineInput): void {
+    input.onInterrupt(() => {
       if (this.activeAbort) this.activeAbort.abort();
       else this.input.close();
     });
+  }
+
+  private completionContext(): CompletionContext {
+    const targets: string[] = [];
+    const add = (target: ModelTarget | null): void => {
+      if (!target) return;
+      const label = formatModelTarget(target);
+      if (!targets.includes(label)) targets.push(label);
+    };
+    add(this.getActiveTarget());
+    for (const target of configuredTargets(this.config)) add(target);
+    return { targets };
+  }
+
+  async run(): Promise<void> {
+    this.bindInterrupt(this.input);
 
     if (this.interactive) {
-      await this.printBanner();
+      if (!this.style.accessible) await this.printBanner();
       if (this.config.provider === 'ollama') await this.warnIfOllamaStopped();
     }
 
@@ -178,7 +254,9 @@ class ChatSession {
       if (line === null) break;
       const text = line.trim();
       if (!text) continue;
-      if (!this.interactive) this.out(`${this.style.cyan('you › ')}${text}\n`);
+      if (!this.interactive) {
+        this.out(`${this.style.accessible ? 'you> ' : this.style.cyan('you › ')}${text}\n`);
+      }
 
       if (text.startsWith('/')) {
         const shouldExit = await this.handleCommand(text);
@@ -189,24 +267,30 @@ class ChatSession {
     }
 
     this.input.close();
-    if (this.interactive) this.out(`\n${this.style.dim('Bye.')}\n`);
+    if (this.interactive) {
+      this.out(this.style.accessible ? 'Bye.\n' : `\n${this.style.dim('Bye.')}\n`);
+    }
   }
 
   private promptLabel(): string {
+    if (this.style.accessible) return 'you> ';
     return this.style.teal(this.style.bold('you › '));
   }
 
   private aiLabel(): string {
+    if (this.style.accessible) return 'AI:\n';
     return this.style.teal(this.style.bold('ai › '));
   }
 
   private async printBanner(): Promise<void> {
+    if (this.style.accessible) return;
     const model = getActiveModel(this.config) ?? null;
     this.out(
       renderBanner(this.style, {
         provider: this.config.provider,
         model,
-        width: this.deps.columns ?? 80,
+        width: this.columns,
+        accessible: this.style.accessible,
       }),
     );
   }
@@ -222,13 +306,19 @@ class ChatSession {
   private async warnIfOllamaStopped(): Promise<void> {
     const status = await this.getOllamaStatus();
     if (status.running) return;
+    if (this.style.accessible) {
+      this.out(
+        `Ollama is not running at ${OLLAMA_BASE_URL}. Start it with \`ollama serve\`, then try again. Install: https://ollama.com/download\n\n`,
+      );
+      return;
+    }
     this.out(`${this.style.yellow('!')} Ollama is not running at ${OLLAMA_BASE_URL}.\n`);
     this.out(`  Start it with \`ollama serve\`, then try again. Install: https://ollama.com/download\n\n`);
   }
 
   private errorLine(message: string, hint?: string): void {
-    this.err(`${this.style.red('error: ')}${redactText(message)}\n`);
-    if (hint) this.err(`${this.style.dim(`  ${redactText(hint)}`)}\n`);
+    const info: ErrorInfo = hint ? { message, hint } : { message };
+    this.err(`${this.style.red('error: ')}${redactText(formatErrorText(info))}\n`);
   }
 
   private printError(error: unknown): void {
@@ -252,7 +342,12 @@ class ChatSession {
   }
 
   private makeSpinner(): Spinner {
-    return new Spinner({ out: this.out, enabled: this.interactive && this.style.enabled, style: this.style });
+    return new Spinner({
+      out: this.out,
+      enabled: this.interactive && this.style.enabled && !this.style.accessible,
+      style: this.style,
+      accessible: this.style.accessible,
+    });
   }
 
   private renderReply(text: string): string {
@@ -643,8 +738,13 @@ class ChatSession {
     const abort = new AbortController();
     this.activeAbort = abort;
     const baseUrl = providerId === 'custom' ? this.config.customBaseUrl : undefined;
-    const spinnerEnabled = this.interactive && this.style.enabled;
-    const spinner = new Spinner({ out: this.out, enabled: spinnerEnabled, style: this.style });
+    const spinnerEnabled = this.interactive && this.style.enabled && !this.style.accessible;
+    const spinner = new Spinner({
+      out: this.out,
+      enabled: spinnerEnabled,
+      style: this.style,
+      accessible: this.style.accessible,
+    });
     const stream = new MarkdownStream(this.style);
     let labelWritten = false;
     const writeLabel = (): void => {
@@ -741,7 +841,7 @@ class ChatSession {
 
     switch (command) {
       case 'help':
-        this.out(`${this.style.bold('keyhush commands')}\n${HELP_TEXT}\n`);
+        this.out(`${this.style.accessible ? HELP_TEXT_PLAIN : `${this.style.bold('keyhush commands')}\n${HELP_TEXT}`}\n`);
         return false;
       case 'exit':
       case 'quit':
@@ -771,6 +871,9 @@ class ChatSession {
       case 'theme':
         await this.commandTheme(arg);
         return false;
+      case 'a11y':
+        await this.commandA11y(arg);
+        return false;
       case 'memory':
         await this.commandMemory(arg);
         return false;
@@ -796,6 +899,51 @@ class ChatSession {
         this.errorLine(`Unknown command: /${command}`, 'Type /help to see available commands.');
         return false;
     }
+  }
+
+  private swapInput(): void {
+    if (!this.deps.recreateInput) return;
+    this.input.close();
+    this.input = this.deps.recreateInput({
+      accessible: this.style.accessible,
+      config: this.config,
+      style: this.style,
+      completion: this.completionContext(),
+    });
+    this.bindInterrupt(this.input);
+  }
+
+  private async commandA11y(arg: string): Promise<void> {
+    const option = arg.trim().toLowerCase();
+    if (!option) {
+      this.out(`Screen reader mode is ${this.style.accessible ? 'on' : 'off'}.\n`);
+      this.out('Use /a11y on or /a11y off. The choice is saved in your config.\n');
+      if (this.accessibleForced) {
+        this.out('It is on for this run because --accessible or KEYHUSH_ACCESSIBLE is set.\n');
+      }
+      return;
+    }
+    let wantOn: boolean | null = null;
+    if (option === 'on' || option === 'true' || option === 'yes' || option === '1') wantOn = true;
+    else if (option === 'off' || option === 'false' || option === 'no' || option === '0') wantOn = false;
+    if (wantOn === null) {
+      this.errorLine(`Unknown /a11y option: ${arg}.`, 'Use /a11y on or /a11y off.');
+      return;
+    }
+    const next = withAccessible(this.config, wantOn);
+    if (!(await this.persist(next))) return;
+    if (!wantOn && this.accessibleForced) {
+      this.out('Screen reader mode stays on for this run because --accessible or KEYHUSH_ACCESSIBLE is set.\n');
+      this.out('Saved setting updated to off.\n');
+      return;
+    }
+    if (wantOn === this.style.accessible) {
+      this.out(`Screen reader mode is already ${wantOn ? 'on' : 'off'}.\n`);
+      return;
+    }
+    this.style = this.style.withAccessible(wantOn);
+    this.swapInput();
+    this.out(`Screen reader mode is ${wantOn ? 'on' : 'off'}.\n`);
   }
 
   private async commandModel(arg: string): Promise<void> {
@@ -910,6 +1058,12 @@ class ChatSession {
           keyText = `unavailable (${describeError(error).message})`;
         }
       }
+      if (this.style.accessible) {
+        this.out(`* ${meta.label}${active ? ' (current)' : ''}\n`);
+        this.out(`  Model: ${model}\n`);
+        this.out(`  Key: ${redactText(keyText)}\n`);
+        continue;
+      }
       const marker = active ? this.style.green('*') : ' ';
       const label = meta.label.padEnd(18);
       this.out(
@@ -951,21 +1105,42 @@ class ChatSession {
 
     const turns = this.history.length / 2;
     this.out(`${this.style.bold('Status')}\n`);
-    this.out(`  provider  ${meta.label}\n`);
-    this.out(`  model     ${model}\n`);
-    this.out(`  theme     ${getTheme(this.config)}\n`);
-    this.out(`  key       ${redactText(keyText)}\n`);
-    this.out(`  endpoint  ${endpoint}\n`);
-    this.out(`  memory    ${memoryText}\n`);
-    if (this.pendingImage) {
-      this.out(`  image     ${this.pendingImage.name} (${formatImageSize(this.pendingImage.bytes)})\n`);
+    if (this.style.accessible) {
+      this.out(`Provider: ${meta.label}\n`);
+      this.out(`Model: ${model}\n`);
+      this.out(`Theme: ${getTheme(this.config)}\n`);
+      this.out(`Screen reader mode: ${this.style.accessible ? 'on' : 'off'}\n`);
+      this.out(`Key: ${redactText(keyText)}\n`);
+      this.out(`Endpoint: ${endpoint}\n`);
+      this.out(`Memory: ${memoryText}\n`);
+      if (this.pendingImage) {
+        this.out(`Image: ${this.pendingImage.name} (${formatImageSize(this.pendingImage.bytes)})\n`);
+      }
+      this.out(`History: ${this.history.length} messages (${turns} turns)\n`);
+    } else {
+      this.out(`  provider  ${meta.label}\n`);
+      this.out(`  model     ${model}\n`);
+      this.out(`  theme     ${getTheme(this.config)}\n`);
+      this.out(`  a11y      ${this.style.accessible ? 'on' : 'off'}\n`);
+      this.out(`  key       ${redactText(keyText)}\n`);
+      this.out(`  endpoint  ${endpoint}\n`);
+      this.out(`  memory    ${memoryText}\n`);
+      if (this.pendingImage) {
+        this.out(`  image     ${this.pendingImage.name} (${formatImageSize(this.pendingImage.bytes)})\n`);
+      }
+      this.out(`  history   ${this.history.length} messages (${turns} turns)\n`);
     }
-    this.out(`  history   ${this.history.length} messages (${turns} turns)\n`);
 
     if (id === 'ollama') {
       const status = await this.getOllamaStatus();
       if (status.running) {
-        this.out(`  ollama    ${this.style.green('running')}${status.version ? ` (version ${status.version})` : ''}\n`);
+        this.out(
+          this.style.accessible
+            ? `Ollama: running${status.version ? ` (version ${status.version})` : ''}\n`
+            : `  ollama    ${this.style.green('running')}${status.version ? ` (version ${status.version})` : ''}\n`,
+        );
+      } else if (this.style.accessible) {
+        this.out(`Ollama: not running at ${OLLAMA_BASE_URL}. Start it with \`ollama serve\`.\n`);
       } else {
         this.out(`  ollama    ${this.style.red('NOT RUNNING')} at ${OLLAMA_BASE_URL}\n`);
         this.out(`${this.style.dim('            Start it with `ollama serve`.')}\n`);
@@ -979,6 +1154,10 @@ class ChatSession {
       this.out(`${this.style.bold('Themes')}\n`);
       for (const name of THEME_NAMES) {
         const info = THEMES[name];
+        if (this.style.accessible) {
+          this.out(`${name === current ? '*' : '-'} ${name} - ${info.description}${name === current ? ' (current)' : ''}\n`);
+          continue;
+        }
         const marker = name === current ? this.style.teal('*') : ' ';
         const suffix = name === current ? ` ${this.style.dim('(current)')}` : '';
         this.out(`  ${marker} ${name.padEnd(6)} ${this.style.dim(info.description)}${suffix}\n`);
@@ -1292,12 +1471,16 @@ class ChatSession {
       stream: MarkdownStream | null;
       lastNewline: boolean;
     } = { headerShown: false, stream: null, lastNewline: true };
+    const compareHeading = (label: string): string =>
+      this.style.accessible
+        ? `\n${this.style.bold(`Answer from ${label}:`)}\n`
+        : `\n${this.style.bold(`── ${label} ──`)}\n`;
     const showFirstHeader = (): void => {
       if (firstDisplay.headerShown) return;
       firstDisplay.headerShown = true;
       firstDisplay.stream = new MarkdownStream(this.style);
       firstDisplay.lastNewline = true;
-      this.out(`\n${this.style.bold(`── ${firstLabel} ──`)}\n`);
+      this.out(compareHeading(firstLabel));
     };
     const flushFirstStream = (): void => {
       const stream = firstDisplay.stream;
@@ -1336,7 +1519,7 @@ class ChatSession {
       const stream = new MarkdownStream(this.style);
       secondDisplay.stream = stream;
       secondDisplay.lastNewline = true;
-      this.out(`\n${this.style.bold(`── ${secondLabel} ──`)}\n`);
+      this.out(compareHeading(secondLabel));
       while (secondBuffer.length > 0) {
         const chunk = secondBuffer.shift()!;
         const ready = stream.write(chunk);
@@ -1400,7 +1583,7 @@ class ChatSession {
           this.out('\n');
           this.errorLine(firstResult.message, firstResult.hint);
         } else {
-          this.out(`\n${this.style.bold(`── ${firstLabel} ──`)}\n`);
+          this.out(compareHeading(firstLabel));
           this.errorLine(firstResult.message, firstResult.hint);
         }
       }
@@ -1416,7 +1599,7 @@ class ChatSession {
       flushSecondStream();
       if (secondResult.ok) {
         if (!secondDisplay.headerShown) {
-          this.out(`\n${this.style.bold(`── ${secondLabel} ──`)}\n`);
+          this.out(compareHeading(secondLabel));
           this.writeRenderedReply(secondResult.text);
         } else if (!secondDisplay.lastNewline) {
           this.out('\n');
@@ -1426,7 +1609,7 @@ class ChatSession {
           if (!secondDisplay.lastNewline) this.out('\n');
           this.out('\n');
         } else {
-          this.out(`\n${this.style.bold(`── ${secondLabel} ──`)}\n`);
+          this.out(compareHeading(secondLabel));
         }
         this.errorLine(secondResult.message, secondResult.hint);
       }
@@ -1561,7 +1744,9 @@ class ChatSession {
       }
       return;
     }
-    this.out(`\n${this.style.bold(`Stage 1 — writer (${writerLabel})`)}\n`);
+    this.out(
+      `\n${this.style.bold(`${this.style.accessible ? 'Stage 1: writer' : 'Stage 1 — writer'} (${writerLabel})`)}\n`,
+    );
     this.writeRenderedReply(writerResult.text);
     this.out('\n');
 
@@ -1587,7 +1772,9 @@ class ChatSession {
       }
       return;
     }
-    this.out(`\n${this.style.bold(`Stage 2 — checker (${checkerLabel})`)}\n`);
+    this.out(
+      `\n${this.style.bold(`${this.style.accessible ? 'Stage 2: checker' : 'Stage 2 — checker'} (${checkerLabel})`)}\n`,
+    );
     this.writeRenderedReply(checkerResult.text);
     this.out('\n');
 
@@ -1728,14 +1915,26 @@ class ChatSession {
     for (let index = 0; index < workersReady.length; index++) {
       const ready = workersReady[index]!;
       const estimate = workerEstimates[index]!;
+      if (this.style.accessible) {
+        this.out(
+          `Worker ${formatModelTarget(ready.target)}: ${estimate.inputTokens} in, ${estimate.outputTokens} out, ${this.formatCostEstimate(estimate)}\n`,
+        );
+        continue;
+      }
       const label = formatModelTarget(ready.target).padEnd(38);
       this.out(
         `  ${label} worker  ${String(estimate.inputTokens).padStart(6)} in, ${String(estimate.outputTokens).padStart(4)} out  ${this.formatCostEstimate(estimate)}\n`,
       );
     }
-    this.out(
-      `  ${formatModelTarget(mergerReady.target).padEnd(38)} merger  ${String(mergerEstimate.inputTokens).padStart(6)} in, ${String(mergerEstimate.outputTokens).padStart(4)} out  ${this.formatCostEstimate(mergerEstimate)}\n`,
-    );
+    if (this.style.accessible) {
+      this.out(
+        `Merger ${formatModelTarget(mergerReady.target)}: ${mergerEstimate.inputTokens} in, ${mergerEstimate.outputTokens} out, ${this.formatCostEstimate(mergerEstimate)}\n`,
+      );
+    } else {
+      this.out(
+        `  ${formatModelTarget(mergerReady.target).padEnd(38)} merger  ${String(mergerEstimate.inputTokens).padStart(6)} in, ${String(mergerEstimate.outputTokens).padStart(4)} out  ${this.formatCostEstimate(mergerEstimate)}\n`,
+      );
+    }
     const allEstimates = [...workerEstimates, mergerEstimate];
     const totals = new Map<Currency, number>();
     let unknownCount = 0;
