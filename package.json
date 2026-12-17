@@ -1,6 +1,6 @@
 {
   "name": "keyhush",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Private, bring-your-own-key AI chat for your terminal. Keys stay in your OS keychain.",
   "type": "module",
   "bin": {
