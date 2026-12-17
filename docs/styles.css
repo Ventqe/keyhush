@@ -1863,7 +1863,7 @@ h2 em {
 }
 
 .start-next .cmd-prompt {
-  color: var(--teal-dark);
+  color: #0d5b53;
 }
 
 .start-next .copy-button {
