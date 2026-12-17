@@ -1,28 +1,54 @@
-<header class="site-header" data-header>
-<div class="wrap header-inner">
-<a class="brand" href="#top" aria-label="keyhush home">
-<span class="brand-mark" aria-hidden="true">
-<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="9.1" r="4.2" fill="currentColor"/><path d="M9.7 12.3 7.3 21h9.4l-2.4-8.7" fill="currentColor"/></svg>
-</span>
-<span class="brand-name">keyhush</span>
-<span class="brand-version"><!-- sync:version:start -->v0.6.1<!-- sync:version:end --></span>
-</a>
-<nav class="site-nav" id="site-nav" aria-label="Primary">
-<a href="#features">Features</a>
-<a href="#start">Get started</a>
-<a href="#providers">Providers</a>
-<a href="#privacy">Privacy</a>
-<a href="#faq">FAQ</a>
-<a href="#roadmap">Roadmap</a>
-</nav>
-<div class="header-actions">
-<a class="btn btn-ghost btn-small" href="https://github.com/Ventqe/keyhush" aria-label="keyhush on GitHub">
-<svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m12 2.8 2.8 5.8 6.3.9-4.6 4.5 1.1 6.3L12 17.4l-5.6 2.9 1.1-6.3-4.6-4.5 6.3-.9L12 2.8z"/></svg>
-<span>GitHub</span>
-</a>
-<button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Open menu" data-nav-toggle>
-<span class="nav-bars" aria-hidden="true"><span></span><span></span><span></span></span>
-</button>
+<main id="main" tabindex="-1">
+<!-- Hero -->
+<section class="hero" aria-labelledby="hero-title">
+<div class="wrap">
+<div class="hero-grid">
+<div class="hero-copy">
+<p class="hero-kicker">
+<span class="pulse-dot" aria-hidden="true"></span>
+<span><!-- sync:version:start -->v0.6.1<!-- sync:version:end --> &middot; FREE &amp; OPEN SOURCE &middot; MIT</span>
+</p>
+<h1 class="hero-title" id="hero-title">Talk to <span class="hl">any AI</span><br> in your terminal.</h1>
+<p class="hero-sub">Free, open source AI chat for your terminal. Use OpenAI, Anthropic, Gemini, Groq, OpenRouter, Ollama or any OpenAI-compatible model. Keys stay in your OS keychain. No account. No card.</p>
+<div class="hero-install">
+<p class="mini-label">Install in one line</p>
+<div class="cmd-tabs" role="tablist" aria-label="Install method" data-tabs>
+<button class="cmd-tab" type="button" role="tab" id="tab-windows" aria-controls="panel-windows" aria-selected="true" tabindex="0">Windows</button>
+<button class="cmd-tab" type="button" role="tab" id="tab-unix" aria-controls="panel-unix" aria-selected="false" tabindex="-1">macOS / Linux</button>
+</div>
+<div class="cmd-panel" id="panel-windows" role="tabpanel" aria-labelledby="tab-windows">
+<p class="cmd-note">PowerShell 5+. Fetches Node.js if it is missing. No admin rights.</p>
+</div>
+<div class="cmd-panel" id="panel-unix" role="tabpanel" aria-labelledby="tab-unix">
+<p class="cmd-note">macOS and Linux. Fetches Node.js if it is missing. No sudo.</p>
 </div>
 </div>
-</header>
+<div class="hero-actions">
+<a class="btn btn-primary" href="#start">Get started <span class="btn-arrow" aria-hidden="true">↓</span></a>
+<a class="btn btn-secondary" href="https://github.com/Ventqe/keyhush">Star on GitHub</a>
+</div>
+<p class="hero-meta">Windows, macOS and Linux <span aria-hidden="true">·</span> MIT licence <span aria-hidden="true">·</span> Built by Mark, 16, in the UK</p>
+</div>
+<div class="hero-art">
+<div class="mascot-card">
+<p class="mascot-bubble">psst. your keys stay here.</p>
+<img class="mascot-img" src="hush.png" alt="hush, the keyhush mascot: a teal creature with a glowing keyhole eye, a shush finger and a gold key above its head" width="640" height="640" fetchpriority="high" decoding="async">
+<p class="mascot-chip">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9.5" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg>
+OS keychain
+</p>
+</div>
+</div>
+</div>
+<div class="model-strip" role="group" aria-label="Works with any model">
+<p class="model-strip-label">Works with any model</p>
+<ul class="model-strip-list">
+<li>OpenAI</li>
+<li>Anthropic</li>
+<li>Google Gemini</li>
+<li>Groq</li>
+<li>OpenRouter</li>
+<li>Ollama</li>
+<li class="model-strip-more">+ any OpenAI-compatible endpoint</li>
+</ul>
+</div>
