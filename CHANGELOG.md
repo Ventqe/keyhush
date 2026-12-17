@@ -9,6 +9,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - One-line installers for people without Node.js: `install.ps1` on Windows and `install.sh` on macOS and Linux. Each gets a private Node.js LTS copy in the user folder only when Node.js 20.3+ is missing, downloads keyhush (`main` by default, or a tag with `-Ref` on Windows), installs dependencies and starts keyhush. README Quick start shows both commands and keeps `npx` for people who already have Node.js.
+- Installable keyhush phone app: a web app manifest, hush mascot icons (192, 512 and Apple touch icon 180), theme colour `#143c3f`, full-screen standalone launch from Add to Home Screen, safe-area padding, and a service worker that caches the app shell. On iPhone, open the LAN address in Safari, tap Share, then Add to Home Screen. A clear **Can't reach your computer** screen with **Try again** appears when the PC is off, `keyhush serve` is stopped, or the Wi-Fi drops. Service workers need a secure context (HTTPS or `localhost`); plain LAN HTTP still shows the reachability screen on an open page, while a cold offline launch needs HTTPS (for example Tailscale Serve or an HTTPS reverse proxy).
+- Phone chat feel: streamed safe markdown replies (headings, lists, inline code and fenced code blocks with a **Copy** button), smooth auto-scroll with jump-to-latest, multi-line input that stays above the phone keyboard, send and stop buttons, a **New chat** button, a tidy help sheet with the phone commands, and a provider/model settings sheet. The phone keeps the hush mascot and the site palette (dark teal `#143c3f`, bright teal `#2bb3a3`, aqua `#9ff5e6`, gold `#e0b04a`, cream `#f7f1e3`, ink `#0c1414`).
+- Safe phone endpoints `GET /api/providers` and `GET /api/models?provider=<id>&all=1`, both session-authenticated. They return provider and model metadata and a boolean key status only; they never return an API key or a masked key.
+- Phone accessibility: labelled buttons and inputs, visible keyboard focus, good contrast, screen-reader live regions, reduced-motion support, 44 px touch targets, and layouts checked from 390 px phone width up to desktop width.
+- Phone tests with fake keys and a mocked provider for the safe provider/model endpoints (auth, redaction, no keys), pairing rate limiting, static asset content types and cache headers, the manifest, icons, service worker and markdown renderer, plus browser checks at a 390 px viewport and desktop width and DOM-harness checks for wrong-code, session-expiry, unpair and offline/retry flows.
+
+### Changed
+
+- Pairing and session flow on the phone: pairing attempts are rate limited per client IP (20 attempts per 5 minutes, HTTP 429 with `Retry-After`), wrong-code errors are clear, and an expired 12-hour session shows a **Pair again** path that explains how to get a new code from the PC. Missing key, model not found, session expired and computer offline errors appear in plain English.
+- Phone assets are served with correct content types and cache headers; the phone page keeps no secrets in logs or HTML and renders all model output as safe text and DOM nodes.
+
+### Security
+
+- `keyhush serve` keeps the one-use 5-minute pairing code, the lock after 5 wrong tries, SHA-256-only session token storage on the PC, and the `HttpOnly`, `SameSite=Strict` session cookie, and adds pairing rate limiting. `--lan` stays explicit opt-in, keys stay on the PC, and no key or masked key is sent to the browser.
 
 ## [0.6.0] - 2026-12-17
 
