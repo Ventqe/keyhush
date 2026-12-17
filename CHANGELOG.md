@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Claude Code-style terminal experience while keyhush stays a general chat for any AI model:
+  - Compact welcome banner with the hush mascot as small teal ASCII/ANSI art, `* Welcome to keyhush!`, a short friendly line, a provider/model header and a `/help` hint. Respects `NO_COLOR`, `TERM=dumb`, narrow terminals and piped output.
+  - Rounded input box with a `>` prompt and multi-line input: Shift+Enter (CSI u / modifyOtherKeys), Ctrl+J, Alt+Enter or a trailing backslash. Falls back to the plain readline prompt with backslash continuation when raw mode is not available (piped input, `TERM=dumb`, `KEYHUSH_PLAIN_INPUT=1`).
+  - Thinking spinner with an animated mark and one random word per request: Simmering…, Cooking…, Thinking…, Brewing…, Hushing…, Marinating…, Whipping something up…, Percolating…. Stops on the first token, on error and on Ctrl+C, and stays off when stdout is not a TTY.
+  - Streamed markdown replies with colour for headings, bold, italic, inline code, code blocks, lists, quotes and links. Uses a small built-in renderer (no new dependency), flushes cleanly and keeps non-TTY output plain.
+  - `/theme [hush|dark|light|plain]` command saved in the user config. The default is the hush teal theme; `/status` shows the current theme.
+- Tests for spinner word selection and stop, theme selection and config validation, input box fallback and multi-line keys, markdown rendering and streaming, banner output, and plain non-TTY chat output (fake providers only).
+
 ## [0.2.0] - 2026-12-17
 
 ### Added

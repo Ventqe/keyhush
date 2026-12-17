@@ -16,6 +16,7 @@ import type {
   TextHandler,
 } from '../src/providers/types.js';
 import { Secret } from '../src/security/secrets.js';
+import { SPINNER_WORDS } from '../src/ui/spinner.js';
 import { plainStyle } from '../src/ui/style.js';
 import { ScriptedInput, fakeGroqKey, fakeOpenAIKey, fakeOpenRouterKey } from './helpers.js';
 
@@ -344,4 +345,46 @@ test('/help and invalid commands stay safe and suggest the right next step', asy
   assert.ok(result.err.includes('Type /help'));
   assert.ok(result.err.includes('Unknown provider: mystery'));
   assert.ok(result.err.includes('No custom endpoint is configured yet.'));
+});
+
+test('/theme lists themes, saves the chosen theme, updates the style, and rejects unknown names', async () => {
+  const result = await run({
+    lines: ['/theme', '/theme dark', '/theme', '/theme nope', '/theme plain', '/theme hush', '/exit'],
+  });
+
+  assert.equal(result.chats.length, 0);
+  assert.equal(result.saved.length, 3);
+  assert.deepEqual(
+    result.saved.map((config) => config.theme),
+    ['dark', 'plain', 'hush'],
+  );
+  assert.ok(result.out.includes('Themes'));
+  assert.ok(result.out.includes('Hush teal'));
+  assert.ok(result.out.includes('(current)'));
+  assert.ok(result.out.includes('Theme set to Dark'));
+  assert.ok(result.out.includes('Theme set to Plain'));
+  assert.ok(result.out.includes('Theme set to Hush teal'));
+  assert.ok(result.err.includes('Unknown theme: nope'));
+  assert.ok(result.err.includes('Choose one of: hush, dark, light, plain'));
+});
+
+test('non-TTY replies render markdown as plain text with no ANSI and no spinner', async () => {
+  const result = await run({
+    keys: { openai: fakeOpenAIKey() },
+    lines: ['Hello', '/exit'],
+    onChat: async (_request, onText) => {
+      onText('# Heading\n\n');
+      onText('**bold** and `code`\n');
+      onText('- item\n');
+    },
+  });
+
+  assert.ok(!result.out.includes('\x1b['));
+  assert.ok(!result.err.includes('\x1b['));
+  assert.ok(result.out.includes('Heading'));
+  assert.ok(!result.out.includes('# Heading'));
+  assert.ok(result.out.includes('bold and code'));
+  assert.ok(result.out.includes('- item'));
+  for (const word of SPINNER_WORDS) assert.ok(!result.out.includes(word));
+  assert.equal(result.err, '');
 });

@@ -1,13 +1,15 @@
-import { canSelectProvider, getActiveModel, withModel, withProvider, type Config } from '../config/config.js';
+import { canSelectProvider, getActiveModel, getTheme, withModel, withProvider, withTheme, type Config } from '../config/config.js';
 import type { KeyStore, ResolvedKey } from '../config/key-store.js';
 import { ProviderError, describeError, isAbortError } from '../errors.js';
 import { OLLAMA_BASE_URL, PROVIDER_IDS, PROVIDERS, baseUrlForProvider, parseProviderId } from '../providers/catalog.js';
 import { checkOllama, type OllamaStatus } from '../providers/ollama.js';
 import type { ChatMessage, ModelInfo, Providers, ProviderId } from '../providers/types.js';
 import { redactText } from '../security/secrets.js';
+import { renderBanner } from '../ui/banner.js';
 import type { LineInput } from '../ui/line-input.js';
-import type { Style } from '../ui/style.js';
-import { VERSION } from '../version.js';
+import { MarkdownStream } from '../ui/markdown.js';
+import { Spinner } from '../ui/spinner.js';
+import { THEME_NAMES, THEMES, parseThemeName, type Style } from '../ui/style.js';
 
 export interface ChatDeps {
   config: Config;
@@ -18,6 +20,7 @@ export interface ChatDeps {
   out: (text: string) => void;
   err: (text: string) => void;
   style: Style;
+  columns?: number;
   checkOllama?: () => Promise<OllamaStatus>;
 }
 
@@ -34,6 +37,7 @@ const HELP_TEXT = [
   '  /models [all]      List available models (OpenRouter: free models by default)',
   '  /provider [name]   Show or switch provider',
   '  /status            Show provider, model, masked key, endpoint and history size',
+  '  /theme [name]      Show or change the colour theme (hush, dark, light, plain)',
   '  /clear             Clear the conversation',
   '  /exit              Quit (alias: /quit)',
   '',
@@ -50,7 +54,7 @@ class ChatSession {
   private readonly input: LineInput;
   private readonly out: (text: string) => void;
   private readonly err: (text: string) => void;
-  private readonly style: Style;
+  private style: Style;
   private readonly interactive: boolean;
   private readonly history: ChatMessage[] = [];
   private activeAbort: AbortController | null = null;
@@ -98,32 +102,22 @@ class ChatSession {
   }
 
   private promptLabel(): string {
-    return this.style.cyan(this.style.bold('you › '));
+    return this.style.teal(this.style.bold('you › '));
   }
 
   private aiLabel(): string {
-    return this.style.magenta(this.style.bold('ai › '));
+    return this.style.teal(this.style.bold('ai › '));
   }
 
   private async printBanner(): Promise<void> {
-    const meta = PROVIDERS[this.config.provider];
-    const model = getActiveModel(this.config) ?? '(none)';
-    let keyLine = 'no key needed';
-    if (this.config.provider !== 'ollama') {
-      try {
-        const info = await this.keys.get(this.config.provider);
-        if (info) keyLine = `${info.secret.toString()} ${this.style.dim(`(${sourceLabel(info)})`)}`;
-        else keyLine = meta.keyOptional ? 'no key (optional)' : 'not set — run keyhush init or set an environment variable';
-      } catch (error) {
-        keyLine = `unavailable (${describeError(error).message})`;
-      }
-    }
-
-    this.out(`\n  ${this.style.bold('keyhush')} ${this.style.dim(`v${VERSION}`)}  ${this.style.dim('· private terminal AI')}\n\n`);
-    this.out(`  ${this.style.dim('provider')}  ${meta.label}\n`);
-    this.out(`  ${this.style.dim('model')}     ${model}\n`);
-    this.out(`  ${this.style.dim('key')}       ${redactText(keyLine)}\n`);
-    this.out(`  ${this.style.dim('help')}      /help  ·  exit  /exit\n\n`);
+    const model = getActiveModel(this.config) ?? null;
+    this.out(
+      renderBanner(this.style, {
+        provider: this.config.provider,
+        model,
+        width: this.deps.columns ?? 80,
+      }),
+    );
   }
 
   private async getOllamaStatus(): Promise<OllamaStatus> {
@@ -195,16 +189,29 @@ class ChatSession {
     this.activeAbort = abort;
     const pending: ChatMessage[] = [...this.history, { role: 'user', content: text }];
     const baseUrl = providerId === 'custom' ? this.config.customBaseUrl : undefined;
-    let reply = '';
+    const spinnerEnabled = this.interactive && this.style.enabled;
+    const spinner = new Spinner({ out: this.out, enabled: spinnerEnabled, style: this.style });
+    const stream = new MarkdownStream(this.style);
+    let labelWritten = false;
+    const writeLabel = (): void => {
+      if (labelWritten) return;
+      labelWritten = true;
+      spinner.stop();
+      this.out(this.aiLabel());
+    };
+    if (!spinnerEnabled) writeLabel();
+    else spinner.start();
 
-    this.out(this.aiLabel());
+    let reply = '';
     try {
       await this.providers[providerId].chat(
         { model, apiKey: keyInfo?.secret, baseUrl, messages: pending, signal: abort.signal },
         (delta) => {
           if (!delta) return;
+          writeLabel();
           reply += delta;
-          this.out(delta);
+          const ready = stream.write(delta);
+          if (ready) this.out(ready);
         },
       );
       if (!reply) {
@@ -213,10 +220,16 @@ class ChatSession {
           hint: 'Try again, or pick another model with /models.',
         });
       }
+      spinner.stop();
+      const tail = stream.flush();
+      if (tail) this.out(tail);
       this.out('\n\n');
       // Add the turn only after it completes. A failed or stopped turn is not kept.
       this.history.push({ role: 'user', content: text }, { role: 'assistant', content: reply });
     } catch (error) {
+      spinner.stop();
+      const tail = stream.flush();
+      if (tail) this.out(tail);
       this.out('\n');
       if (isAbortError(error) || (error instanceof ProviderError && error.kind === 'aborted')) {
         this.out(`${this.style.yellow('Stopped.')} ${this.style.dim('Your message was not added to the conversation.')}\n`);
@@ -225,6 +238,7 @@ class ChatSession {
         if (reply) this.out(`${this.style.dim('  (The partial reply was discarded.)')}\n`);
       }
     } finally {
+      spinner.stop();
       this.activeAbort = null;
     }
   }
@@ -260,6 +274,9 @@ class ChatSession {
         return false;
       case 'status':
         await this.commandStatus();
+        return false;
+      case 'theme':
+        await this.commandTheme(arg);
         return false;
       default:
         this.errorLine(`Unknown command: /${command}`, 'Type /help to see available commands.');
@@ -414,6 +431,7 @@ class ChatSession {
     this.out(`${this.style.bold('Status')}\n`);
     this.out(`  provider  ${meta.label}\n`);
     this.out(`  model     ${model}\n`);
+    this.out(`  theme     ${getTheme(this.config)}\n`);
     this.out(`  key       ${redactText(keyText)}\n`);
     this.out(`  endpoint  ${endpoint}\n`);
     this.out(`  history   ${this.history.length} messages (${turns} turns)\n`);
@@ -427,6 +445,36 @@ class ChatSession {
         this.out(`${this.style.dim('            Start it with `ollama serve`.')}\n`);
       }
     }
+  }
+
+  private async commandTheme(arg: string): Promise<void> {
+    const current = getTheme(this.config);
+    if (!arg) {
+      this.out(`${this.style.bold('Themes')}\n`);
+      for (const name of THEME_NAMES) {
+        const info = THEMES[name];
+        const marker = name === current ? this.style.teal('*') : ' ';
+        const suffix = name === current ? ` ${this.style.dim('(current)')}` : '';
+        this.out(`  ${marker} ${name.padEnd(6)} ${this.style.dim(info.description)}${suffix}\n`);
+      }
+      this.out(`${this.style.dim('Use /theme <name> to change it. The choice is saved in your config.')}\n`);
+      return;
+    }
+
+    const parsed = parseThemeName(arg);
+    if (!parsed) {
+      this.errorLine(`Unknown theme: ${arg}`, `Choose one of: ${THEME_NAMES.join(', ')}.`);
+      return;
+    }
+    if (parsed === current) {
+      this.out(`Already using the ${parsed} theme.\n`);
+      return;
+    }
+
+    const next = withTheme(this.config, parsed);
+    if (!(await this.persist(next))) return;
+    this.style = this.style.withTheme(parsed);
+    this.out(`${this.style.green('Theme set to')} ${THEMES[parsed].label} ${this.style.dim(`(${parsed})`)}.\n`);
   }
 
   private async commandModels(arg: string): Promise<void> {

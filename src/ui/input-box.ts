@@ -1,0 +1,541 @@
+import type { LineInput } from './line-input.js';
+import { ReadlineInput } from './line-input.js';
+import { createStyle, type Style } from './style.js';
+
+export interface InputBoxCapabilities {
+  input: { isTTY?: boolean; setRawMode?: unknown };
+  output: { isTTY?: boolean };
+  env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * True when the terminal can run the rounded input box with raw-mode keys.
+ * Piped stdin, missing setRawMode and TERM=dumb fall back to the plain prompt.
+ */
+export function canUseInputBox(
+  input: { isTTY?: boolean; setRawMode?: unknown } = process.stdin,
+  output: { isTTY?: boolean } = process.stdout,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (!input.isTTY || !output.isTTY) return false;
+  if (typeof input.setRawMode !== 'function') return false;
+  if (env.TERM === 'dumb') return false;
+  if (env.KEYHUSH_PLAIN_INPUT === '1') return false;
+  return true;
+}
+
+/** Build the best input for this terminal: box input on a TTY, plain readline otherwise. */
+export function createLineInput(
+  input: NodeJS.ReadStream = process.stdin,
+  output: NodeJS.WriteStream = process.stdout,
+  style?: Style,
+  env: NodeJS.ProcessEnv = process.env,
+): LineInput {
+  if (canUseInputBox(input, output, env)) {
+    return new BoxInput(input, output, style ?? createStyle(output, env));
+  }
+  return new ReadlineInput(input, output, style ?? createStyle(output, env));
+}
+
+interface VisualRow {
+  text: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * Rounded input box with a `>` prompt, editable single/multi-line text and
+ * cursor movement. Enter sends; Shift+Enter, Ctrl+J, Alt+Enter or a trailing
+ * backslash add a new line. Ctrl+C calls the interrupt handler (or closes).
+ */
+export class BoxInput implements LineInput {
+  readonly interactive = true;
+  private readonly input: NodeJS.ReadStream;
+  private readonly output: NodeJS.WriteStream;
+  private readonly style: Style;
+  private buffer: string[] = [];
+  private cursor = 0;
+  private drawnRows = 0;
+  private cursorRow = 0;
+  private waiting: { resolve: (value: string | null) => void } | null = null;
+  private interruptHandler: (() => void) | null = null;
+  private closed = false;
+  private rawEnabled = false;
+  private pasteMode = false;
+  private pending = '';
+  private history: string[] = [];
+  private historyIndex = -1;
+  private historyDraft: string[] = [];
+
+  private readonly onData = (chunk: Buffer | string): void => {
+    if (this.closed) return;
+    const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+    this.pending += text;
+    this.processPending();
+  };
+
+  private readonly onEnd = (): void => {
+    this.close();
+  };
+
+  private readonly onResize = (): void => {
+    if (this.waiting) this.render();
+  };
+
+  constructor(
+    input: NodeJS.ReadStream = process.stdin,
+    output: NodeJS.WriteStream = process.stdout,
+    style: Style = createStyle(output),
+  ) {
+    this.input = input;
+    this.output = output;
+    this.style = style;
+    input.setEncoding?.('utf8');
+    input.on('data', this.onData);
+    input.once('end', this.onEnd);
+    output.on?.('resize', this.onResize);
+  }
+
+  next(_promptText?: string): Promise<string | null> {
+    if (this.closed) return Promise.resolve(null);
+    if (!this.rawEnabled) {
+      try {
+        this.input.setRawMode?.(true);
+        this.rawEnabled = true;
+      } catch {
+        this.rawEnabled = false;
+      }
+    }
+    this.input.resume?.();
+    this.buffer = [];
+    this.cursor = 0;
+    this.historyIndex = -1;
+    this.historyDraft = [];
+    this.pending = '';
+    this.pasteMode = false;
+    return new Promise((resolve) => {
+      this.waiting = { resolve };
+      this.render();
+    });
+  }
+
+  onInterrupt(handler: () => void): void {
+    this.interruptHandler = handler;
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    const hadBox = this.drawnRows > 0;
+    if (hadBox) this.clearBox();
+    this.input.off('data', this.onData);
+    this.input.off('end', this.onEnd);
+    this.output.off?.('resize', this.onResize);
+    if (this.rawEnabled) {
+      try {
+        this.input.setRawMode?.(false);
+      } catch {
+        // terminal may already be closed
+      }
+      this.rawEnabled = false;
+    }
+    const waiter = this.waiting;
+    this.waiting = null;
+    if (waiter) waiter.resolve(null);
+  }
+
+  private processPending(): void {
+    const text = this.pending;
+    this.pending = '';
+    let index = 0;
+
+    while (index < text.length) {
+      if (this.pasteMode) {
+        if (text.startsWith('\x1b[201~', index)) {
+          this.pasteMode = false;
+          index += 6;
+          continue;
+        }
+        const ch = text[index] ?? '';
+        if (ch === '\r') {
+          if (text[index + 1] === '\n') index++;
+          this.insertNewline();
+        } else if (ch === '\n') {
+          this.insertNewline();
+        } else if (ch >= ' ') {
+          this.insertChar(ch);
+        }
+        index++;
+        continue;
+      }
+
+      if (text.startsWith('\x1b[200~', index)) {
+        this.pasteMode = true;
+        index += 6;
+        continue;
+      }
+
+      const ch = text[index] ?? '';
+
+      if (ch === '\x1b') {
+        const rest = text.slice(index);
+        const next = text[index + 1];
+        if (next === undefined) {
+          // Incomplete escape sequence: wait for the next chunk.
+          this.pending = rest;
+          return;
+        }
+        if (next === '[' || next === 'O') {
+          let end = index + 2;
+          while (end < text.length) {
+            const code = (text[end] ?? '').charCodeAt(0);
+            if (code >= 0x40 && code <= 0x7e) break;
+            end++;
+          }
+          if (end >= text.length) {
+            this.pending = rest;
+            return;
+          }
+          const sequence = text.slice(index, end + 1);
+          this.handleSequence(sequence);
+          index = end + 1;
+          continue;
+        }
+        if (next === '\r' || next === '\n') {
+          this.insertNewline();
+          index += 2;
+          continue;
+        }
+        // Alt+key: ignore the pair.
+        index += 2;
+        continue;
+      }
+
+      if (ch === '\x03') {
+        // Ctrl+C: stop the stream or leave the input.
+        this.pending = '';
+        if (this.interruptHandler) this.interruptHandler();
+        else this.close();
+        return;
+      }
+      if (ch === '\x04') {
+        // Ctrl+D on an empty line exits.
+        if (this.waiting && this.buffer.length === 0) {
+          this.close();
+          return;
+        }
+        if (this.cursor < this.buffer.length) {
+          this.buffer.splice(this.cursor, 1);
+          this.afterEdit();
+        }
+        index++;
+        continue;
+      }
+      if (ch === '\r') {
+        if (this.continueWithBackslash()) {
+          this.render();
+        } else {
+          this.submit();
+          return;
+        }
+        index++;
+        continue;
+      }
+      if (ch === '\n') {
+        this.insertNewline();
+        index++;
+        continue;
+      }
+      if (ch === '\x7f' || ch === '\b') {
+        if (this.cursor > 0) {
+          this.buffer.splice(this.cursor - 1, 1);
+          this.cursor--;
+          this.afterEdit();
+        }
+        index++;
+        continue;
+      }
+      if (ch === '\x01') {
+        this.cursor = this.lineStart();
+        this.render();
+        index++;
+        continue;
+      }
+      if (ch === '\x05') {
+        this.cursor = this.lineEnd();
+        this.render();
+        index++;
+        continue;
+      }
+      if (ch === '\x0b') {
+        this.buffer.splice(this.cursor, this.lineEnd() - this.cursor);
+        this.afterEdit();
+        index++;
+        continue;
+      }
+      if (ch === '\x15') {
+        const start = this.lineStart();
+        this.buffer.splice(start, this.cursor - start);
+        this.cursor = start;
+        this.afterEdit();
+        index++;
+        continue;
+      }
+      if (ch === '\x17') {
+        this.deleteWord();
+        index++;
+        continue;
+      }
+      if (ch === '\t' || ch < ' ') {
+        index++;
+        continue;
+      }
+      // Keep surrogate pairs together.
+      const full = String.fromCodePoint(text.codePointAt(index) ?? 0);
+      this.insertChar(full);
+      index += full.length;
+    }
+  }
+
+  private handleSequence(sequence: string): void {
+    if (sequence === '\x1b[D' || sequence === '\x1bOD') {
+      if (this.cursor > 0) this.cursor--;
+      this.render();
+      return;
+    }
+    if (sequence === '\x1b[C' || sequence === '\x1bOC') {
+      if (this.cursor < this.buffer.length) this.cursor++;
+      this.render();
+      return;
+    }
+    if (sequence === '\x1b[H' || sequence === '\x1bOH' || sequence === '\x1b[1~' || sequence === '\x1b[7~') {
+      this.cursor = this.lineStart();
+      this.render();
+      return;
+    }
+    if (sequence === '\x1b[F' || sequence === '\x1bOF' || sequence === '\x1b[4~' || sequence === '\x1b[8~') {
+      this.cursor = this.lineEnd();
+      this.render();
+      return;
+    }
+    if (sequence === '\x1b[3~') {
+      if (this.cursor < this.buffer.length) {
+        this.buffer.splice(this.cursor, 1);
+        this.afterEdit();
+      }
+      return;
+    }
+    if (sequence === '\x1b[A' || sequence === '\x1bOA') {
+      this.historyUp();
+      return;
+    }
+    if (sequence === '\x1b[B' || sequence === '\x1bOB') {
+      this.historyDown();
+      return;
+    }
+    // Shift+Enter / modified Enter from CSI u or modifyOtherKeys terminals.
+    if (/^\x1b\[(?:13(?:;[2-8])?|27;[2-8];13)u?$/.test(sequence) || sequence === '\x1b\r' || sequence === '\x1b\n') {
+      this.insertNewline();
+      return;
+    }
+    if (/^\x1b\[27;[2-8];13~$/.test(sequence) || /^\x1b\[13;[2-8]~$/.test(sequence)) {
+      this.insertNewline();
+    }
+  }
+
+  private lineStart(): number {
+    for (let i = this.cursor - 1; i >= 0; i--) {
+      if (this.buffer[i] === '\n') return i + 1;
+    }
+    return 0;
+  }
+
+  private lineEnd(): number {
+    for (let i = this.cursor; i < this.buffer.length; i++) {
+      if (this.buffer[i] === '\n') return i;
+    }
+    return this.buffer.length;
+  }
+
+  private insertChar(ch: string): void {
+    this.buffer.splice(this.cursor, 0, ch);
+    this.cursor++;
+    this.afterEdit();
+  }
+
+  private insertNewline(): void {
+    this.buffer.splice(this.cursor, 0, '\n');
+    this.cursor++;
+    this.afterEdit();
+  }
+
+  private deleteWord(): void {
+    let end = this.cursor;
+    while (end > 0 && (this.buffer[end - 1] === ' ' || this.buffer[end - 1] === '\t')) end--;
+    let start = end;
+    while (start > 0 && this.buffer[start - 1] !== ' ' && this.buffer[start - 1] !== '\t' && this.buffer[start - 1] !== '\n') {
+      start--;
+    }
+    this.buffer.splice(start, end - start);
+    this.cursor = start;
+    this.afterEdit();
+  }
+
+  private continueWithBackslash(): boolean {
+    if (this.cursor !== this.buffer.length || this.buffer.length === 0) return false;
+    let last = this.buffer.length - 1;
+    while (last >= 0 && (this.buffer[last] === ' ' || this.buffer[last] === '\t')) last--;
+    if (last < 0 || this.buffer[last] !== '\\') return false;
+    this.buffer.splice(last, this.buffer.length - last, '\n');
+    this.cursor = last + 1;
+    return true;
+  }
+
+  private historyUp(): void {
+    if (this.history.length === 0) return;
+    if (this.historyIndex === -1) {
+      this.historyDraft = [...this.buffer];
+      this.historyIndex = this.history.length - 1;
+    } else if (this.historyIndex > 0) {
+      this.historyIndex--;
+    }
+    const entry = this.history[this.historyIndex];
+    if (entry !== undefined) {
+      this.buffer = Array.from(entry);
+      this.cursor = this.buffer.length;
+      this.render();
+    }
+  }
+
+  private historyDown(): void {
+    if (this.historyIndex === -1) return;
+    if (this.historyIndex < this.history.length - 1) {
+      this.historyIndex++;
+      const entry = this.history[this.historyIndex];
+      if (entry !== undefined) {
+        this.buffer = Array.from(entry);
+        this.cursor = this.buffer.length;
+        this.render();
+      }
+      return;
+    }
+    this.historyIndex = -1;
+    this.buffer = [...this.historyDraft];
+    this.cursor = this.buffer.length;
+    this.render();
+  }
+
+  private afterEdit(): void {
+    if (this.waiting) this.render();
+  }
+
+  private submit(): void {
+    const value = this.buffer.join('');
+    if (value.trim()) this.history.push(value);
+    this.clearBox();
+    if (value.trim()) {
+      const lines = value.split('\n');
+      const first = lines[0] ?? '';
+      this.output.write(`${this.style.teal('>')} ${first}\n`);
+      for (const line of lines.slice(1)) {
+        this.output.write(`  ${line}\n`);
+      }
+    } else {
+      this.output.write('\n');
+    }
+    this.buffer = [];
+    this.cursor = 0;
+    this.historyIndex = -1;
+    this.historyDraft = [];
+    const waiter = this.waiting;
+    this.waiting = null;
+    if (waiter) waiter.resolve(value);
+  }
+
+  private boxMetrics(): { boxWidth: number; maxTextWidth: number } {
+    const columns = Math.max(20, this.output.columns ?? 80);
+    const boxWidth = Math.max(20, Math.min(80, columns - 2));
+    const maxTextWidth = Math.max(4, boxWidth - 6);
+    return { boxWidth: maxTextWidth + 6, maxTextWidth };
+  }
+
+  private layout(maxTextWidth: number): { rows: VisualRow[]; cursorRowIndex: number; cursorCol: number } {
+    const rows: VisualRow[] = [];
+    let rowText: string[] = [];
+    let rowStart = 0;
+    for (let index = 0; index < this.buffer.length; index++) {
+      const ch = this.buffer[index] ?? '';
+      if (ch === '\n') {
+        rows.push({ text: rowText.join(''), start: rowStart, end: index });
+        rowText = [];
+        rowStart = index + 1;
+        continue;
+      }
+      if (rowText.length >= maxTextWidth) {
+        rows.push({ text: rowText.join(''), start: rowStart, end: index });
+        rowText = [];
+        rowStart = index;
+      }
+      rowText.push(ch);
+    }
+    rows.push({ text: rowText.join(''), start: rowStart, end: this.buffer.length });
+
+    let cursorRowIndex = rows.length - 1;
+    let cursorCol = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      if (!row) continue;
+      if (this.cursor >= row.start && this.cursor <= row.end) {
+        cursorRowIndex = i;
+        cursorCol = this.cursor - row.start;
+        break;
+      }
+    }
+    return { rows, cursorRowIndex, cursorCol };
+  }
+
+  private render(): void {
+    if (!this.waiting || this.closed) return;
+    const { boxWidth, maxTextWidth } = this.boxMetrics();
+    const { rows, cursorRowIndex, cursorCol } = this.layout(maxTextWidth);
+    const horizontal = '─'.repeat(Math.max(0, boxWidth - 2));
+    const border = (left: string, right: string) => this.style.fence(`${left}${horizontal}${right}`);
+    const lines: string[] = [border('╭', '╮')];
+
+    rows.forEach((row, index) => {
+      const promptText = index === 0 ? '> ' : '  ';
+      const prompt = this.style.teal(promptText);
+      const padding = ' '.repeat(Math.max(0, maxTextWidth - row.text.length));
+      lines.push(`${this.style.fence('│')} ${prompt}${row.text}${padding} ${this.style.fence('│')}`);
+    });
+    lines.push(border('╰', '╯'));
+
+    this.clearBox();
+    this.output.write(lines.join('\n'));
+    // Box cursor row/column (0-based), with the border and prompt offset.
+    const boxCursorRow = 1 + cursorRowIndex;
+    const boxCursorCol = 4 + cursorCol;
+    const up = lines.length - 1 - boxCursorRow;
+    let position = '\r';
+    if (up > 0) position += `\x1b[${up}A`;
+    if (boxCursorCol > 0) position += `\x1b[${boxCursorCol}C`;
+    this.output.write(position);
+    this.drawnRows = lines.length;
+    this.cursorRow = boxCursorRow;
+  }
+
+  private clearBox(): void {
+    if (this.drawnRows === 0) return;
+    let out = '\r';
+    if (this.cursorRow > 0) out += `\x1b[${this.cursorRow}A`;
+    for (let row = 0; row < this.drawnRows; row++) {
+      out += '\x1b[2K';
+      if (row < this.drawnRows - 1) out += '\x1b[1B';
+    }
+    if (this.drawnRows > 1) out += `\x1b[${this.drawnRows - 1}A`;
+    out += '\r';
+    this.output.write(out);
+    this.drawnRows = 0;
+    this.cursorRow = 0;
+  }
+}

@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import test from 'node:test';
+import { BoxInput, canUseInputBox, createLineInput } from '../src/ui/input-box.js';
+import { ReadlineInput } from '../src/ui/line-input.js';
+import { createStyle, plainStyle } from '../src/ui/style.js';
+
+class FakeTtyInput extends PassThrough {
+  isTTY = true;
+  isRaw = false;
+  rawCalls: boolean[] = [];
+
+  setRawMode(mode: boolean): this {
+    this.isRaw = mode;
+    this.rawCalls.push(mode);
+    return this;
+  }
+}
+
+class FakeTtyOutput extends EventEmitter {
+  isTTY = true;
+  columns = 80;
+  chunks: string[] = [];
+
+  write(text: string): boolean {
+    this.chunks.push(text);
+    return true;
+  }
+
+  text(): string {
+    return this.chunks.join('');
+  }
+}
+
+test('canUseInputBox accepts raw-capable TTYs and rejects fallback terminals', () => {
+  const ttyIn = new FakeTtyInput();
+  const ttyOut = new FakeTtyOutput();
+  assert.equal(canUseInputBox(ttyIn, ttyOut, {}), true);
+  assert.equal(canUseInputBox(new PassThrough() as unknown as NodeJS.ReadStream, ttyOut, {}), false);
+  assert.equal(canUseInputBox(ttyIn, new PassThrough() as unknown as NodeJS.WriteStream, {}), false);
+  const noRaw = Object.assign(new EventEmitter(), { isTTY: true });
+  assert.equal(canUseInputBox(noRaw, ttyOut, {}), false);
+  assert.equal(canUseInputBox(ttyIn, ttyOut, { TERM: 'dumb' }), false);
+  assert.equal(canUseInputBox(ttyIn, ttyOut, { KEYHUSH_PLAIN_INPUT: '1' }), false);
+});
+
+test('createLineInput falls back to plain readline and supports backslash multi-line input', async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let written = '';
+  output.on('data', (chunk: Buffer) => {
+    written += chunk.toString();
+  });
+
+  const lineInput = createLineInput(
+    input as unknown as NodeJS.ReadStream,
+    output as unknown as NodeJS.WriteStream,
+    plainStyle,
+  );
+  assert.ok(lineInput instanceof ReadlineInput);
+  assert.equal(lineInput.interactive, false);
+
+  input.write('first line \\\nsecond line\n');
+  assert.equal(await lineInput.next(), 'first line \nsecond line');
+  input.write('plain line\n');
+  assert.equal(await lineInput.next(), 'plain line');
+  lineInput.close();
+  assert.ok(!written.includes('\x1b['));
+});
+
+test('box input draws a rounded > box and supports Shift+Enter and trailing backslash', async () => {
+  const input = new FakeTtyInput();
+  const output = new FakeTtyOutput();
+  const box = new BoxInput(
+    input as unknown as NodeJS.ReadStream,
+    output as unknown as NodeJS.WriteStream,
+    plainStyle,
+  );
+
+  const pending = box.next();
+  assert.equal(box.interactive, true);
+  assert.ok(output.text().includes('╭'));
+  assert.ok(output.text().includes('╮'));
+  assert.ok(output.text().includes('╰'));
+  assert.ok(output.text().includes('╯'));
+  assert.ok(output.text().includes('> '));
+  assert.equal(input.isRaw, true);
+
+  input.write('line one');
+  input.write('\x1b[13;2u'); // Shift+Enter from a CSI u terminal
+  input.write('line two ');
+  input.write('\\\r'); // trailing backslash continues too
+  input.write('line three');
+  input.write('\r');
+
+  assert.equal(await pending, 'line one\nline two \nline three');
+  assert.ok(output.text().includes('> line one'));
+  assert.ok(output.text().includes('  line two '));
+  box.close();
+  assert.equal(input.isRaw, false);
+});
+
+test('createLineInput picks the box on a TTY and Ctrl+C closes it cleanly', async () => {
+  const input = new FakeTtyInput();
+  const output = new FakeTtyOutput();
+  const lineInput = createLineInput(
+    input as unknown as NodeJS.ReadStream,
+    output as unknown as NodeJS.WriteStream,
+    plainStyle,
+  );
+  assert.ok(lineInput instanceof BoxInput);
+
+  const pending = lineInput.next();
+  input.write('\x03');
+  assert.equal(await pending, null);
+  assert.equal(input.isRaw, false);
+  lineInput.close();
+});
