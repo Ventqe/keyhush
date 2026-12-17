@@ -1,6 +1,14 @@
 import { ProviderError } from '../errors.js';
 import { PROVIDERS, joinUrl } from './catalog.js';
-import { asStreamError, parseJsonResponse, readTextLimited, sendFetch, throwHttpError } from './http.js';
+import {
+  asStreamError,
+  parseJsonResponse,
+  readTextLimited,
+  retryBeforeFirstText,
+  sendFetchWithRetry,
+  stopReasonError,
+  throwHttpError,
+} from './http.js';
 import { readSse } from './stream.js';
 import type { ChatRequest, FetchLike, ModelInfo, ModelListRequest, Provider, TextHandler } from './types.js';
 
@@ -62,7 +70,7 @@ export function createGeminiProvider(fetchImpl: FetchLike): Provider {
           hint: 'Run `keyhush init` to save one, or set KEYHUSH_GEMINI_API_KEY or GEMINI_API_KEY.',
         });
       }
-
+      const apiKey = request.apiKey;
       const modelId = request.model.trim().replace(/^models\//, '');
       const url = `${joinUrl(baseUrl, `models/${encodeURIComponent(modelId)}:streamGenerateContent`)}?alt=sse`;
 
@@ -81,72 +89,131 @@ export function createGeminiProvider(fetchImpl: FetchLike): Provider {
         })),
       };
 
-      const response = await sendFetch(
-        fetchImpl,
-        label,
-        url,
-        {
-          method: 'POST',
-          headers: keyHeaders(request.apiKey.reveal(), 'text/event-stream'),
-          body: JSON.stringify(body),
-        },
-        request.signal,
-      );
+      const runOnce = async (emit: TextHandler): Promise<void> => {
+        const response = await sendFetchWithRetry(
+          fetchImpl,
+          label,
+          url,
+          {
+            method: 'POST',
+            headers: keyHeaders(apiKey.reveal(), 'text/event-stream'),
+            body: JSON.stringify(body),
+          },
+          request.signal,
+        );
 
-      if (!response.ok) await throwHttpError(label, response);
+        if (!response.ok) await throwHttpError(label, response);
 
-      try {
-        for await (const event of readSse(response.body)) {
-          const data = event.data.trim();
-          if (!data) continue;
-          if (data === '[DONE]') break;
+        let sawEnd = false;
+        let finishReason: string | undefined;
 
-          let parsed: unknown;
-          try {
-            parsed = JSON.parse(data);
-          } catch {
-            throw new ProviderError('Gemini sent a streamed event keyhush could not read.', { kind: 'stream' });
+        try {
+          for await (const event of readSse(response.body, {
+            idleTimeoutMs: request.idleTimeoutMs,
+            providerLabel: label,
+            signal: request.signal,
+          })) {
+            const data = event.data.trim();
+            if (!data) continue;
+            if (data === '[DONE]') {
+              sawEnd = true;
+              break;
+            }
+
+            let parsed: unknown;
+            try {
+              parsed = JSON.parse(data);
+            } catch {
+              throw new ProviderError('Gemini sent a streamed event keyhush could not read.', { kind: 'stream' });
+            }
+
+            const errorMessage = errorMessageFrom(parsed);
+            if (errorMessage) throw new ProviderError(`Gemini reported an error: ${errorMessage}`, { kind: 'stream' });
+            if (!isRecord(parsed)) continue;
+
+            if (request.onUsage && isRecord(parsed.usageMetadata)) {
+              const meta = parsed.usageMetadata;
+              const usage: { promptTokens?: number; completionTokens?: number; totalTokens?: number } = {};
+              if (typeof meta.promptTokenCount === 'number' && Number.isFinite(meta.promptTokenCount)) {
+                usage.promptTokens = meta.promptTokenCount;
+              }
+              const candidateTokens =
+                typeof meta.candidatesTokenCount === 'number' &&
+                Number.isFinite(meta.candidatesTokenCount) &&
+                meta.candidatesTokenCount >= 0
+                  ? meta.candidatesTokenCount
+                  : undefined;
+              const thoughtTokens =
+                typeof meta.thoughtsTokenCount === 'number' &&
+                Number.isFinite(meta.thoughtsTokenCount) &&
+                meta.thoughtsTokenCount >= 0
+                  ? meta.thoughtsTokenCount
+                  : undefined;
+              if (candidateTokens !== undefined || thoughtTokens !== undefined) {
+                usage.completionTokens = (candidateTokens ?? 0) + (thoughtTokens ?? 0);
+              }
+              if (typeof meta.totalTokenCount === 'number' && Number.isFinite(meta.totalTokenCount)) {
+                usage.totalTokens = meta.totalTokenCount;
+              }
+              if (Object.keys(usage).length > 0) request.onUsage(usage);
+            }
+
+            if (isRecord(parsed.promptFeedback) && typeof parsed.promptFeedback.blockReason === 'string') {
+              throw new ProviderError(`Gemini blocked the prompt (${parsed.promptFeedback.blockReason}).`, {
+                kind: 'blocked',
+                hint: 'Rephrase your message and try again.',
+                provider: label,
+              });
+            }
+
+            const candidates = Array.isArray(parsed.candidates) ? parsed.candidates : [];
+            const first = candidates[0];
+            if (isRecord(first)) {
+              if (typeof first.finishReason === 'string' && first.finishReason.trim()) {
+                finishReason = first.finishReason;
+                sawEnd = true;
+              }
+              if (isRecord(first.content) && Array.isArray(first.content.parts)) {
+                for (const part of first.content.parts) {
+                  // Skip thought summaries; only show the answer text.
+                  if (!isRecord(part) || part.thought === true) continue;
+                  if (typeof part.text === 'string' && part.text.length > 0) emit(part.text);
+                }
+              }
+            }
           }
+        } catch (error) {
+          throw asStreamError(label, error, request.signal);
+        }
 
-          const errorMessage = errorMessageFrom(parsed);
-          if (errorMessage) throw new ProviderError(`Gemini reported an error: ${errorMessage}`, { kind: 'stream' });
-          if (!isRecord(parsed)) continue;
-
-          if (request.onUsage && isRecord(parsed.usageMetadata)) {
-            const meta = parsed.usageMetadata;
-            const usage: { promptTokens?: number; completionTokens?: number; totalTokens?: number } = {};
-            if (typeof meta.promptTokenCount === 'number' && Number.isFinite(meta.promptTokenCount)) {
-              usage.promptTokens = meta.promptTokenCount;
-            }
-            if (typeof meta.candidatesTokenCount === 'number' && Number.isFinite(meta.candidatesTokenCount)) {
-              usage.completionTokens = meta.candidatesTokenCount;
-            }
-            if (typeof meta.totalTokenCount === 'number' && Number.isFinite(meta.totalTokenCount)) {
-              usage.totalTokens = meta.totalTokenCount;
-            }
-            if (Object.keys(usage).length > 0) request.onUsage(usage);
-          }
-
-          if (isRecord(parsed.promptFeedback) && typeof parsed.promptFeedback.blockReason === 'string') {
-            throw new ProviderError(`Gemini blocked the prompt (${parsed.promptFeedback.blockReason}).`, {
-              kind: 'bad_request',
-              hint: 'Try rephrasing your message.',
+        if (!sawEnd) {
+          throw new ProviderError(`${label} connection closed before the reply finished.`, {
+            kind: 'interrupted',
+            hint: 'Check your connection and try again.',
+            provider: label,
+          });
+        }
+        if (finishReason) {
+          const upper = finishReason.trim().toUpperCase();
+          if (upper === 'STOP' || upper === 'FINISH_REASON_UNSPECIFIED') return;
+          if (upper === 'MAX_TOKENS') {
+            throw new ProviderError(`${label} stopped the reply at the output limit.`, {
+              kind: 'truncated',
+              hint: 'Ask for a shorter answer, or use /clear to start a fresh conversation.',
+              provider: label,
             });
           }
-
-          const candidates = Array.isArray(parsed.candidates) ? parsed.candidates : [];
-          const first = candidates[0];
-          if (!isRecord(first) || !isRecord(first.content) || !Array.isArray(first.content.parts)) continue;
-
-          for (const part of first.content.parts) {
-            // Skip thought summaries; only show the answer text.
-            if (!isRecord(part) || part.thought === true) continue;
-            if (typeof part.text === 'string' && part.text.length > 0) onText(part.text);
-          }
+          const stopError = stopReasonError(label, finishReason);
+          if (stopError) throw stopError;
+          throw new ProviderError(`${label} stopped the reply (${finishReason}).`, {
+            kind: 'blocked',
+            hint: 'Rephrase your message and try again.',
+            provider: label,
+          });
         }
-      } catch (error) {
-        throw asStreamError(label, error, request.signal);
-      }
+      };
+
+      await retryBeforeFirstText(request.signal, runOnce, onText);
     },
 
     async listModels(request: ModelListRequest = {}): Promise<ModelInfo[]> {
@@ -156,7 +223,7 @@ export function createGeminiProvider(fetchImpl: FetchLike): Provider {
           hint: 'Run `keyhush init` to save one, or set KEYHUSH_GEMINI_API_KEY or GEMINI_API_KEY.',
         });
       }
-      const response = await sendFetch(
+      const response = await sendFetchWithRetry(
         fetchImpl,
         label,
         joinUrl(baseUrl, 'models?pageSize=1000'),
@@ -167,7 +234,11 @@ export function createGeminiProvider(fetchImpl: FetchLike): Provider {
 
       let text: string;
       try {
-        text = await readTextLimited(response, 8_000_000);
+        text = await readTextLimited(response, 8_000_000, {
+          idleTimeoutMs: request.idleTimeoutMs,
+          providerLabel: label,
+          signal: request.signal,
+        });
       } catch (error) {
         throw asStreamError(label, error, request.signal);
       }

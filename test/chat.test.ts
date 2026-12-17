@@ -16,9 +16,58 @@ import type {
   TextHandler,
 } from '../src/providers/types.js';
 import { Secret } from '../src/security/secrets.js';
+import type { LineInput } from '../src/ui/line-input.js';
 import { SPINNER_WORDS } from '../src/ui/spinner.js';
-import { plainStyle } from '../src/ui/style.js';
+import { createStyle, plainStyle, type Style } from '../src/ui/style.js';
 import { ScriptedInput, fakeGroqKey, fakeOpenAIKey, fakeOpenRouterKey } from './helpers.js';
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+class InteractiveScriptedInput implements LineInput {
+  readonly interactive = true;
+  readonly styles: Style[] = [];
+  closed = false;
+  private readonly lines: string[];
+  private readonly waiters: Array<(line: string | null) => void> = [];
+  private ended = false;
+
+  constructor(lines: readonly string[]) {
+    this.lines = [...lines];
+  }
+
+  next(): Promise<string | null> {
+    if (this.closed) return Promise.resolve(null);
+    const line = this.lines.shift();
+    if (line !== undefined) return Promise.resolve(line);
+    if (this.ended) return Promise.resolve(null);
+    return new Promise((resolve) => this.waiters.push(resolve));
+  }
+
+  pushLine(line: string): void {
+    if (this.closed) return;
+    const waiter = this.waiters.shift();
+    if (waiter) waiter(line);
+    else this.lines.push(line);
+  }
+
+  finish(): void {
+    this.ended = true;
+    for (const waiter of this.waiters.splice(0)) waiter(null);
+  }
+
+  setStyle(style: Style): void {
+    this.styles.push(style);
+  }
+
+  onInterrupt(): void {}
+
+  close(): void {
+    this.closed = true;
+    for (const waiter of this.waiters.splice(0)) waiter(null);
+  }
+}
 
 type KeyMap = Partial<Record<ProviderId, string>>;
 
@@ -34,18 +83,22 @@ function keyStoreFor(keys: KeyMap): Pick<KeyStore, 'get'> {
 type ChatCallback = (request: ChatRequest, onText: TextHandler, id: ProviderId) => Promise<void> | void;
 type ModelsCallback = (request: ModelListRequest | undefined, id: ProviderId) => Promise<ModelInfo[]> | ModelInfo[];
 
+type TestInput = ScriptedInput | InteractiveScriptedInput;
+
 interface RunOptions {
   config?: Config;
   keys?: KeyMap;
   lines?: string[];
-  input?: ScriptedInput;
+  input?: TestInput;
+  style?: Style;
+  onOut?: (text: string) => void;
   onChat?: ChatCallback;
   onModels?: ModelsCallback;
   checkOllama?: () => Promise<{ running: boolean; version?: string }>;
 }
 
 async function run(options: RunOptions) {
-  const input = options.input ?? new ScriptedInput(options.lines ?? ['/exit']);
+  const input: TestInput = options.input ?? new ScriptedInput(options.lines ?? ['/exit']);
   let out = '';
   let err = '';
   const saved: Config[] = [];
@@ -77,11 +130,12 @@ async function run(options: RunOptions) {
     input,
     out: (text) => {
       out += text;
+      options.onOut?.(text);
     },
     err: (text) => {
       err += text;
     },
-    style: plainStyle,
+    style: options.style ?? plainStyle,
     checkOllama: options.checkOllama ?? (async () => ({ running: false })),
   });
 
@@ -340,6 +394,8 @@ test('/help and invalid commands stay safe and suggest the right next step', asy
   assert.equal(result.chats.length, 0);
   assert.equal(result.saved.length, 0);
   assert.ok(result.out.includes('/models [all]'));
+  assert.ok(result.out.includes('Multi-line input:'));
+  assert.ok(result.out.includes('Shift+Enter'));
   assert.ok(result.out.includes('model     gpt-6-luna'));
   assert.ok(result.out.includes('provider  OpenAI'));
   assert.ok(result.err.includes('Unknown command: /nope'));
@@ -365,6 +421,8 @@ test('/theme lists themes, saves the chosen theme, updates the style, and reject
   assert.ok(result.out.includes('Theme set to Dark'));
   assert.ok(result.out.includes('Theme set to Plain'));
   assert.ok(result.out.includes('Theme set to Hush teal'));
+  assert.equal(result.input.styles.length, 3);
+  assert.deepEqual(result.input.styles.map((style) => style.theme), ['dark', 'plain', 'hush']);
   assert.ok(result.err.includes('Unknown theme: nope'));
   assert.ok(result.err.includes('Choose one of: hush, dark, light, plain'));
 });
@@ -388,4 +446,180 @@ test('non-TTY replies render markdown as plain text with no ANSI and no spinner'
   assert.ok(result.out.includes('- item'));
   for (const word of SPINNER_WORDS) assert.ok(!result.out.includes(word));
   assert.equal(result.err, '');
+});
+
+test('the reply label waits for visible rendered text while the spinner keeps running', async () => {
+  let captured = '';
+  let labelBeforeText = false;
+  let spinnerWhileWaiting = false;
+  const input = new InteractiveScriptedInput(['Hello', '/exit']);
+  const result = await run({
+    input,
+    style: createStyle({ isTTY: true }, {}, 'hush'),
+    keys: { openai: fakeOpenAIKey() },
+    onOut: (text) => {
+      captured += text;
+    },
+    onChat: async (_request, onText) => {
+      onText('# Ti');
+      await delay(25);
+      labelBeforeText = captured.includes('ai ›');
+      spinnerWhileWaiting = SPINNER_WORDS.some((word) => captured.includes(word));
+      onText('tle\n');
+    },
+  });
+  assert.equal(labelBeforeText, false, 'reply label must not print before visible rendered text');
+  assert.equal(spinnerWhileWaiting, true, 'spinner should keep running while markdown buffers a partial line');
+  const plainOut = result.out.replace(/\x1b\[[0-9;]*m/g, '');
+  assert.ok(plainOut.includes('ai › Title\n'));
+});
+
+test('whitespace-only replies are treated as empty and are not added to history', async () => {
+  const result = await run({
+    keys: { openai: fakeOpenAIKey() },
+    lines: ['Hello', '/status', '/exit'],
+    onChat: async (_request, onText) => {
+      onText('   \n\t');
+    },
+  });
+  assert.ok(result.err.includes('empty reply'));
+  assert.ok(result.out.includes('0 messages (0 turns)'));
+  assert.ok(!result.out.includes('ai ›'));
+});
+
+test('lines typed during a reply are queued and used for the next prompt', async () => {
+  const input = new InteractiveScriptedInput(['Hello']);
+  let calls = 0;
+  const result = await run({
+    input,
+    keys: { openai: fakeOpenAIKey() },
+    onChat: async (_request, onText) => {
+      calls += 1;
+      if (calls === 1) {
+        onText('first reply');
+        input.pushLine('Second');
+      } else {
+        onText('second reply');
+        input.finish();
+      }
+    },
+  });
+  assert.equal(result.chats.length, 2);
+  assert.ok(result.out.includes('first reply'));
+  assert.ok(result.out.includes('second reply'));
+  assert.deepEqual(result.chats[1]?.request.messages, [
+    { role: 'user', content: 'Hello' },
+    { role: 'assistant', content: 'first reply' },
+    { role: 'user', content: 'Second' },
+  ]);
+});
+
+test('/theme plain restyles the input and keeps the spinner running', async () => {
+  const input = new InteractiveScriptedInput(['/theme plain', 'Hello', '/exit']);
+  let sawSpinner = false;
+  const result = await run({
+    input,
+    style: createStyle({ isTTY: true }, {}, 'hush'),
+    keys: { openai: fakeOpenAIKey() },
+    onOut: (text) => {
+      if (SPINNER_WORDS.some((word) => text.includes(word))) sawSpinner = true;
+    },
+    onChat: async (_request, onText) => {
+      await delay(20);
+      onText('Hi\n');
+    },
+  });
+  assert.equal(input.styles.at(-1)?.theme, 'plain');
+  assert.equal(sawSpinner, true, 'plain theme should not remove the spinner');
+  assert.ok(result.out.includes('Theme set to Plain'));
+  assert.ok(result.out.includes('ai › Hi'));
+});
+
+test('/models <filter> narrows the list and reports when nothing matches', async () => {
+  const result = await run({
+    keys: { openai: fakeOpenAIKey() },
+    lines: ['/models luna', '/models nothing-here', '/exit'],
+    onModels: async () => [{ id: 'gpt-6-luna' }, { id: 'gpt-6-mini' }, { id: 'o3-mini' }],
+  });
+  const lunaPart = result.out.slice(
+    result.out.indexOf('you › /models luna'),
+    result.out.indexOf('you › /models nothing-here'),
+  );
+  assert.ok(lunaPart.includes('gpt-6-luna'));
+  assert.ok(!lunaPart.includes('gpt-6-mini'));
+  assert.ok(!lunaPart.includes('o3-mini'));
+  assert.ok(result.out.includes('No OpenAI models match "nothing-here".'));
+});
+
+test('/model strips quotes and rejects spaces or control characters', async () => {
+  const result = await run({
+    lines: ['/model "gpt-quoted"', '/model bad model', '/model "a b"', '/model', '/exit'],
+  });
+  assert.equal(result.saved.length, 1);
+  assert.equal(result.saved[0]?.models.openai, 'gpt-quoted');
+  assert.ok(result.out.includes('Model set to gpt-quoted'));
+  assert.equal((result.err.match(/Model IDs cannot contain spaces/g) ?? []).length, 2);
+});
+
+test('/cost includes stopped and failed calls, and aborted partial replies are estimated', async () => {
+  const input = new ScriptedInput(['Hello', '/cost', '/status', '/exit']);
+  const timer = setTimeout(() => input.interrupt(), 15);
+  const result = await run({
+    input,
+    keys: { openai: fakeOpenAIKey() },
+    onChat: async (request, onText) => {
+      onText('partial answer');
+      await new Promise<void>((_resolve, reject) => {
+        if (request.signal?.aborted) {
+          reject(new RequestAbortedError());
+          return;
+        }
+        request.signal?.addEventListener('abort', () => reject(new RequestAbortedError()), { once: true });
+      });
+    },
+  });
+  clearTimeout(timer);
+  assert.ok(result.out.includes('Stopped.'));
+  assert.match(result.out, /requests\s+1\b/);
+  assert.ok(result.out.includes('estimated from text'));
+  assert.ok(result.out.includes('Stopped and failed calls are included.'));
+  assert.ok(result.out.includes('0 messages (0 turns)'));
+});
+
+test('failed call usage counts toward the provider spend cap', async () => {
+  const config: Config = { ...createDefaultConfig(), costCaps: { openai: 0.001 } };
+  const result = await run({
+    config,
+    keys: { openai: fakeOpenAIKey() },
+    lines: ['First', 'Second', '/exit'],
+    onChat: async (request) => {
+      request.onUsage?.({ promptTokens: 1_000_000, completionTokens: 0 });
+      throw new ProviderError('Provider failed after usage', { kind: 'server' });
+    },
+  });
+  assert.equal(result.chats.length, 1);
+  assert.ok(result.err.includes('Provider failed after usage'));
+  assert.ok(result.err.includes('would pass your spend cap'));
+});
+
+test('spend caps use per-provider spend while /cost keeps the currency overview', async () => {
+  const config: Config = { ...createDefaultConfig(), costCaps: { groq: 0.001 } };
+  const result = await run({
+    config,
+    keys: { openai: fakeOpenAIKey(), groq: fakeGroqKey() },
+    lines: ['Hello', '/clear', '/provider groq', 'Second', '/cost', '/exit'],
+    onChat: async (_request, onText, id) => {
+      onText(id === 'openai' ? 'A'.repeat(40000) : 'short');
+    },
+  });
+  assert.equal(result.chats.length, 2);
+  assert.ok(!result.err.includes('spend cap'));
+  assert.ok(result.out.includes('spend cap 0.001 USD (Groq)'));
+  assert.match(result.out, /requests\s+2\b/);
+  assert.ok(!result.out.includes('over cap'));
+});
+
+test('/cost summary says stopped and failed calls are included', async () => {
+  const result = await run({ lines: ['/cost', '/exit'] });
+  assert.ok(result.out.includes('Stopped and failed calls are included.'));
 });

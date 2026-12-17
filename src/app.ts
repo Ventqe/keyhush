@@ -7,7 +7,7 @@ import { getActiveModel, getTheme, loadConfig, needsKeyScan, saveConfig, withKey
 import { formatKeyScan, scanSavedKeys, shouldSkipKeyScan } from './config/key-scan.js';
 import { createKeyStore } from './config/key-store.js';
 import { resolveConfigPaths, type ConfigPaths } from './config/paths.js';
-import { describeError, formatErrorText } from './errors.js';
+import { ConfigError, describeError, formatErrorText } from './errors.js';
 import { configuredTargets, formatModelTarget } from './multimodel.js';
 import { createProviders, checkOllama } from './providers/index.js';
 import { PROVIDER_IDS, PROVIDERS, parseProviderId } from './providers/catalog.js';
@@ -26,6 +26,7 @@ Usage
   keyhush                 Start chatting (runs guided setup on first use)
   keyhush chat            Start chatting
   keyhush "<prompt>"      One-shot: send one prompt and print the reply
+  keyhush -- "<prompt>"   One-shot: send a prompt that starts with - or looks like a command
   keyhush ... | keyhush  One-shot: send piped text as the prompt
   keyhush serve           Phone chat page through this PC (this PC only by default)
   keyhush init            Guided setup: saved-key scan, choose provider, paste a key (hidden), pick a model
@@ -43,6 +44,7 @@ Pipe / one-shot mode
   keyhush "summarise README.md"
   Piped stdin (if any) and the prompt are sent once. The reply streams to stdout,
   then keyhush exits. Exit codes: 0 success, 1 error, 2 nothing to send.
+  Piped stdin is limited to 1 MB; larger input stops with a clear error.
   It uses the configured provider, key and model and never prompts for a key.
   If setup is missing it stops with a clear error.
   The spinner goes to stderr only when stdout is a terminal, so piped output is
@@ -129,10 +131,28 @@ async function runInitWizard(paths: ConfigPaths, existing: Config | null, access
   );
 }
 
+/**
+ * Load config for the setup wizard. A corrupt config file must not block the
+ * recovery command it recommends: warn, then let setup start with fresh settings.
+ */
+export async function recoverConfigForInit(
+  paths: ConfigPaths,
+): Promise<{ existing: Config | null; warning?: string }> {
+  try {
+    return { existing: await loadConfig(paths) };
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    return { existing: null, warning: formatErrorText(describeError(error)) };
+  }
+}
+
 async function runInitCommand(accessibleFlag = false, skipScan = false): Promise<number> {
   const paths = await resolveConfigPaths();
-  const existing = await loadConfig(paths);
-  const ok = await runInitWizard(paths, existing, accessibleFlag, skipScan);
+  const recovered = await recoverConfigForInit(paths);
+  if (recovered.warning) {
+    process.stderr.write(`warning: ${recovered.warning} Starting setup with fresh settings.\n`);
+  }
+  const ok = await runInitWizard(paths, recovered.existing, accessibleFlag, skipScan);
   return ok ? 0 : 1;
 }
 
@@ -150,10 +170,10 @@ function completionFor(config: Config): CompletionContext {
 
 async function runLogoutCommand(arg: string | undefined): Promise<number> {
   const paths = await resolveConfigPaths();
-  const config = await loadConfig(paths);
 
   let provider: ProviderId;
   if (arg) {
+    // Do not read config here: logout must work even when config.json is corrupt.
     const parsed = parseProviderId(arg);
     if (!parsed) {
       process.stderr.write(`error: unknown provider: ${arg}. Choose one of: ${PROVIDER_IDS.join(', ')}.\n`);
@@ -161,6 +181,7 @@ async function runLogoutCommand(arg: string | undefined): Promise<number> {
     }
     provider = parsed;
   } else {
+    const config = await loadConfig(paths);
     if (!config) {
       process.stderr.write('error: no provider is configured. Run `keyhush logout <provider>` or `keyhush init` first.\n');
       return 1;
@@ -256,26 +277,55 @@ async function runChatCommand(accessibleFlag = false, skipScan = false): Promise
   return 0;
 }
 
+export interface ParsedCliArgs {
+  accessible: boolean;
+  skipScan: boolean;
+  args: string[];
+  /** Arguments after an end-of-options `--`, or null when no separator was given. */
+  afterSeparator: string[] | null;
+}
+
+/** Split global flags, command arguments and prompt text around an end-of-options `--`. */
+export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
+  const raw = [...argv];
+  const separator = raw.indexOf('--');
+  const head = separator === -1 ? raw : raw.slice(0, separator);
+  const afterSeparator = separator === -1 ? null : raw.slice(separator + 1);
+  const accessible = head.includes('--accessible');
+  const skipScan = head.includes('--skip-scan');
+  return {
+    accessible,
+    skipScan,
+    args: head.filter((arg) => arg !== '--accessible' && arg !== '--skip-scan'),
+    afterSeparator,
+  };
+}
+
 /** Parse argv and run one command. Returns the process exit code. */
 export async function runCli(argv: readonly string[]): Promise<number> {
-  const rawArgs = [...argv];
-  const accessibleFlag = rawArgs.includes('--accessible');
-  const skipScanFlag = rawArgs.includes('--skip-scan');
-  const args = rawArgs.filter((arg) => arg !== '--accessible' && arg !== '--skip-scan');
+  const parsed = parseCliArgs(argv);
+  const accessibleFlag = parsed.accessible;
+  const skipScanFlag = parsed.skipScan;
+  const args = parsed.args;
+  const afterSeparator = parsed.afterSeparator;
+  const first = args[0];
 
-  if (args.includes('--version') || args.includes('-v') || args[0] === 'version') {
+  // Version and help only count as the first argument, never inside prompt text.
+  if (first === '--version' || first === '-v' || first === 'version') {
     process.stdout.write(`${APP_NAME} ${VERSION}\n`);
     return 0;
   }
-  if (args.includes('--help') || args.includes('-h') || args[0] === 'help') {
+  if (first === '--help' || first === '-h' || first === 'help') {
     process.stdout.write(helpText());
     return 0;
   }
 
-  const first = args[0];
   try {
     // No arguments: chat in a terminal, one-shot from piped stdin.
     if (first === undefined) {
+      if (afterSeparator !== null) {
+        return await runPipeCommand(afterSeparator.join(' '), { accessible: accessibleFlag });
+      }
       if (process.stdin.isTTY) return await runChatCommand(accessibleFlag, skipScanFlag);
       return await runPipeCommand('', { accessible: accessibleFlag });
     }
@@ -298,9 +348,12 @@ export async function runCli(argv: readonly string[]): Promise<number> {
       case 'logout':
       case 'forget':
         return await runLogoutCommand(args[1]);
-      default:
+      default: {
         // Anything else is a one-shot prompt: `keyhush "review this"`.
-        return await runPipeCommand(args.join(' '), { accessible: accessibleFlag });
+        // All arguments after `--` are prompt text, even flags or command words.
+        const promptArgs = afterSeparator !== null ? [...args, ...afterSeparator] : args;
+        return await runPipeCommand(promptArgs.join(' '), { accessible: accessibleFlag });
+      }
     }
   } catch (error) {
     const accessible = resolveAccessible(null, process.env, accessibleFlag).enabled;

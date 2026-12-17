@@ -41,9 +41,15 @@ class InteractiveScriptedInput implements LineInput {
     this.lines = [...lines];
   }
 
+  readonly styles: Style[] = [];
+
   next(): Promise<string | null> {
     if (this.closed) return Promise.resolve(null);
     return Promise.resolve(this.lines.length > 0 ? (this.lines.shift() ?? null) : null);
+  }
+
+  setStyle(style: Style): void {
+    this.styles.push(style);
   }
 
   onInterrupt(handler: () => void): void {

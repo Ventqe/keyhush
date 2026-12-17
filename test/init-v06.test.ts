@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { runInit } from '../src/commands/init.js';
-import { loadConfig } from '../src/config/config.js';
+import { createDefaultConfig, loadConfig } from '../src/config/config.js';
 import { FileKeyStore, KeyStore, type KeychainBackend } from '../src/config/key-store.js';
 import { ProviderError } from '../src/errors.js';
-import { PROVIDER_IDS, PROVIDERS } from '../src/providers/catalog.js';
+import { LOCAL_PROVIDER_IDS, POPULAR_PROVIDER_IDS, PROVIDER_IDS, PROVIDERS } from '../src/providers/catalog.js';
 import type { ModelInfo, ModelListRequest, Provider, ProviderId, Providers } from '../src/providers/types.js';
 import type { Choice, Prompter } from '../src/ui/prompt.js';
 import { plainStyle } from '../src/ui/style.js';
-import { fakeDeepSeekKey, fakeGroqKey, makeSafePaths } from './helpers.js';
+import { fakeDeepSeekKey, fakeGroqKey, fakeOpenAIKey, makeSafePaths } from './helpers.js';
 
 class FakeKeychain implements KeychainBackend {
   readonly values = new Map<ProviderId, string>();
@@ -25,27 +25,36 @@ class FakeKeychain implements KeychainBackend {
 
 class ScriptedPrompter implements Prompter {
   readonly said: string[] = [];
+  readonly events: string[] = [];
+  readonly defaultIndexes: number[] = [];
   private readonly chooseValues: unknown[];
   private readonly secretValues: string[];
+  private readonly answerValues: string[];
 
-  constructor(options: { choose?: unknown[]; secrets?: string[] } = {}) {
+  constructor(options: { choose?: unknown[]; secrets?: string[]; answers?: string[] } = {}) {
     this.chooseValues = [...(options.choose ?? [])];
     this.secretValues = [...(options.secrets ?? [])];
+    this.answerValues = [...(options.answers ?? [])];
   }
 
   say(text = ''): void {
     this.said.push(text);
+    this.events.push(`say:${text}`);
   }
 
   async ask(_question: string, options: { defaultValue?: string } = {}): Promise<string | null> {
+    if (this.answerValues.length > 0) return this.answerValues.shift() ?? null;
     return options.defaultValue ?? '';
   }
 
-  async askSecret(): Promise<string | null> {
+  async askSecret(question: string): Promise<string | null> {
+    this.events.push(`secret:${question}`);
     return this.secretValues.shift() ?? null;
   }
 
-  async choose<T>(_question: string, choices: readonly Choice<T>[], defaultIndex = 0): Promise<T | null> {
+  async choose<T>(question: string, choices: readonly Choice<T>[], defaultIndex = 0): Promise<T | null> {
+    this.defaultIndexes.push(defaultIndex);
+    this.events.push(`choose:${question}`);
     if (this.chooseValues.length > 0) return this.chooseValues.shift() as T;
     return choices[defaultIndex]?.value ?? null;
   }
@@ -212,6 +221,161 @@ test('init gives a plain hint when LM Studio is not running or llama.cpp lists n
   assert.equal(okLlama, false);
   assert.match(llamaPrompter.said.join('\n'), /did not list a model/);
   assert.equal(await loadConfig(llama.paths), null);
+});
+
+test('fresh setup defaults to Groq, or Ollama when it is running; saved setup stays on its provider', async (t) => {
+  const groq = await setup(t);
+  const groqMock = mockProviders({ models: { groq: [{ id: 'openai/gpt-oss-120b' }] } });
+  const groqPrompter = new ScriptedPrompter({ choose: ['groq'], secrets: [fakeGroqKey()] });
+  const groqOk = await runInit(
+    {
+      existing: null,
+      paths: groq.paths,
+      keys: groq.keys,
+      providers: groqMock.providers,
+      style: plainStyle,
+      skipKeyScan: true,
+      checkOllama: async () => ({ running: false }),
+    },
+    groqPrompter,
+  );
+  assert.equal(groqOk, true);
+  assert.equal(groqPrompter.defaultIndexes[0], PROVIDER_IDS.indexOf('groq'));
+
+  const ollama = await setup(t);
+  const ollamaMock = mockProviders({ models: { ollama: [{ id: 'gemma4' }] } });
+  const ollamaPrompter = new ScriptedPrompter();
+  const ollamaOk = await runInit(
+    {
+      existing: null,
+      paths: ollama.paths,
+      keys: ollama.keys,
+      providers: ollamaMock.providers,
+      style: plainStyle,
+      skipKeyScan: true,
+      checkOllama: async () => ({ running: true }),
+    },
+    ollamaPrompter,
+  );
+  assert.equal(ollamaOk, true);
+  // The grouped menu highlights "Local models (no key)", then Ollama inside it.
+  assert.equal(ollamaPrompter.defaultIndexes[0], POPULAR_PROVIDER_IDS.length + 1);
+  assert.equal(ollamaPrompter.defaultIndexes[1], LOCAL_PROVIDER_IDS.indexOf('ollama'));
+  assert.equal((await loadConfig(ollama.paths))?.provider, 'ollama');
+
+  const saved = await setup(t);
+  const savedMock = mockProviders({ models: { deepseek: [{ id: 'deepseek-flash' }] } });
+  const base = createDefaultConfig();
+  const existing = { ...base, provider: 'deepseek' as const, models: { ...base.models, deepseek: 'deepseek-flash' } };
+  const savedPrompter = new ScriptedPrompter({ choose: ['deepseek'], secrets: [fakeDeepSeekKey()] });
+  const savedOk = await runInit(
+    {
+      existing,
+      paths: saved.paths,
+      keys: saved.keys,
+      providers: savedMock.providers,
+      style: plainStyle,
+      skipKeyScan: true,
+      checkOllama: async () => ({ running: true }),
+    },
+    savedPrompter,
+  );
+  assert.equal(savedOk, true);
+  assert.equal(savedPrompter.defaultIndexes[0], PROVIDER_IDS.indexOf('deepseek'));
+});
+
+test('init prints the key link before the hidden key prompt and marks unverified keys not checked', async (t) => {
+  const groq = await setup(t);
+  const groqMock = mockProviders({ models: { groq: [{ id: 'openai/gpt-oss-120b' }] } });
+  const groqPrompter = new ScriptedPrompter({ choose: ['groq'], secrets: [fakeGroqKey()] });
+  const groqOk = await runInit(
+    { existing: null, paths: groq.paths, keys: groq.keys, providers: groqMock.providers, style: plainStyle, skipKeyScan: true },
+    groqPrompter,
+  );
+  assert.equal(groqOk, true);
+  const linkIndex = groqPrompter.events.findIndex((event) => event.includes('Get a key here: https://console.groq.com/keys'));
+  const secretIndex = groqPrompter.events.findIndex((event) => event.startsWith('secret:'));
+  assert.ok(linkIndex >= 0, 'Groq key link should be shown');
+  assert.ok(secretIndex > linkIndex, 'key link should appear before the hidden key prompt');
+  assert.ok(!groqPrompter.said.join('\n').includes('not checked'), 'a successful model list checks the key');
+
+  const openai = await setup(t);
+  const openaiMock = mockProviders();
+  const openaiPrompter = new ScriptedPrompter({ choose: ['openai'], secrets: [fakeOpenAIKey()] });
+  const openaiOk = await runInit(
+    { existing: null, paths: openai.paths, keys: openai.keys, providers: openaiMock.providers, style: plainStyle, skipKeyScan: true },
+    openaiPrompter,
+  );
+  assert.equal(openaiOk, true);
+  const openaiOutput = openaiPrompter.said.join('\n');
+  assert.match(openaiOutput, /Get a key here: https:\/\/platform\.openai\.com\/api-keys/);
+  assert.match(openaiOutput, /not checked/);
+  assert.match(openaiOutput, /Setup complete\./);
+});
+
+test('init discards a key that the model list rejects and does not save config or say Setup complete', async (t) => {
+  const { paths, keychain, keys } = await setup(t);
+  const authError = new ProviderError('Groq returned HTTP 401: invalid api key', {
+    kind: 'auth',
+    status: 401,
+    provider: 'Groq',
+  });
+  const { providers } = mockProviders({ errors: { groq: authError } });
+  const prompter = new ScriptedPrompter({ choose: ['groq'], secrets: [fakeGroqKey()] });
+  const ok = await runInit(
+    { existing: null, paths, keys, providers, style: plainStyle, skipKeyScan: true },
+    prompter,
+  );
+  assert.equal(ok, false);
+  assert.equal(await loadConfig(paths), null);
+  assert.equal(keychain.values.has('groq'), false);
+  assert.equal(await keys.get('groq'), null);
+  const output = prompter.said.join('\n');
+  assert.ok(!output.includes('Setup complete'));
+  assert.match(output, /refused the API key/i);
+  assert.match(output, /not saved/i);
+});
+
+test('a non-auth listing failure keeps the key, allows manual model entry and labels the key not checked', async (t) => {
+  const { paths, keychain, keys } = await setup(t);
+  const networkError = new ProviderError('Cannot reach Groq.', {
+    kind: 'network',
+    hint: 'Check your internet connection and the endpoint, then try again.',
+    provider: 'Groq',
+  });
+  const { providers } = mockProviders({ errors: { groq: networkError } });
+  const key = fakeGroqKey();
+  const prompter = new ScriptedPrompter({ choose: ['groq'], secrets: [key] });
+  const ok = await runInit(
+    { existing: null, paths, keys, providers, style: plainStyle, skipKeyScan: true },
+    prompter,
+  );
+  assert.equal(ok, true);
+  assert.equal(keychain.values.get('groq'), key);
+  const config = await loadConfig(paths);
+  assert.equal(config?.provider, 'groq');
+  const output = prompter.said.join('\n');
+  assert.match(output, /not checked/);
+  assert.match(output, /Setup complete\./);
+});
+
+test('init model entry strips quotes and rejects whitespace and control characters', async (t) => {
+  const { paths, keys } = await setup(t);
+  const { providers } = mockProviders({ models: { openai: [] } });
+  const prompter = new ScriptedPrompter({
+    choose: ['openai'],
+    secrets: [fakeOpenAIKey()],
+    answers: ['bad model', 'bad\u0007model', '"gpt-6-luna"'],
+  });
+  const ok = await runInit(
+    { existing: null, paths, keys, providers, style: plainStyle, skipKeyScan: true },
+    prompter,
+  );
+  assert.equal(ok, true);
+  const config = await loadConfig(paths);
+  assert.equal(config?.models.openai, 'gpt-6-luna');
+  const output = prompter.said.join('\n');
+  assert.ok((output.match(/Model IDs cannot contain spaces, line breaks or control characters/g) ?? []).length >= 2);
 });
 
 test('every cloud provider with a listing flow chooses a default model in init', async (t) => {

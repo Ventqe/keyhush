@@ -1,4 +1,5 @@
-import { lstat, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, mkdir, open, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { KeyhushError } from './errors.js';
 import type { ChatMessage } from './providers/types.js';
@@ -50,18 +51,28 @@ function displayPathFor(filePath: string, cwd: string): string {
 
 async function isRegularFile(filePath: string): Promise<boolean> {
   try {
+    // lstat does not follow links: only a real regular file is accepted.
     const info = await lstat(filePath);
-    if (info.isFile()) return true;
-    if (!info.isSymbolicLink()) return false;
-    try {
-      const target = await stat(filePath);
-      return target.isFile();
-    } catch {
-      return false;
-    }
+    return info.isFile() && !info.isSymbolicLink();
   } catch {
     return false;
   }
+}
+
+/** Decode the first `maxBytes` bytes without cutting a UTF-8 character in half. */
+function decodeUtf8Prefix(buffer: Buffer, maxBytes: number): string {
+  let end = Math.min(maxBytes, buffer.byteLength);
+  if (end <= 0 || end >= buffer.byteLength) return buffer.subarray(0, end).toString('utf8');
+  // Walk back over continuation bytes, then drop a lead byte whose character
+  // needs more bytes than the cut allows.
+  let lead = end - 1;
+  while (lead >= 0 && ((buffer[lead] ?? 0) & 0xc0) === 0x80) lead--;
+  if (lead >= 0) {
+    const first = buffer[lead] ?? 0;
+    const expected = first < 0x80 ? 1 : first >= 0xf0 ? 4 : first >= 0xe0 ? 3 : first >= 0xc0 ? 2 : 1;
+    if (end - lead < expected) end = lead;
+  }
+  return buffer.subarray(0, end).toString('utf8');
 }
 
 /** Walk up from startDir and return the nearest KEYHUSH.md regular file. */
@@ -85,22 +96,41 @@ export async function loadProjectMemory(startDir?: string): Promise<ProjectMemor
   let fullSize: number;
   let raw: Buffer;
   try {
-    const info = await stat(filePath);
+    const info = await lstat(filePath);
+    if (!info.isFile() || info.isSymbolicLink()) return null;
     fullSize = info.size;
-    raw = await readFile(filePath);
+
+    // Never read more than one byte past the cap. O_NOFOLLOW closes the race
+    // where the file is swapped for a symlink between lstat and open.
+    const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+    const handle = await open(filePath, flags);
+    try {
+      const limit = MAX_MEMORY_BYTES + 1;
+      const buffer = Buffer.alloc(limit);
+      let total = 0;
+      while (total < limit) {
+        const { bytesRead } = await handle.read(buffer, total, limit - total, total);
+        if (bytesRead <= 0) break;
+        total += bytesRead;
+      }
+      raw = buffer.subarray(0, total);
+    } finally {
+      await handle.close();
+    }
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') return null;
+    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP') return null;
     throw new KeyhushError(`Could not read project memory file ${MEMORY_FILE_NAME}.`, {
       hint: 'Check that the file is readable, then try again.',
     });
   }
 
-  const bytes = fullSize > raw.byteLength ? fullSize : raw.byteLength;
+  const bytes = Math.max(fullSize, raw.byteLength);
   const truncated = bytes > MAX_MEMORY_BYTES;
   let content: string;
   if (truncated) {
-    content = `${raw.subarray(0, MAX_MEMORY_BYTES).toString('utf8')}\n\n[KEYHUSH.md is longer than ${MAX_MEMORY_BYTES / 1024} KB. Only the first ${MAX_MEMORY_BYTES / 1024} KB is used.]\n`;
+    const first = decodeUtf8Prefix(raw, MAX_MEMORY_BYTES);
+    content = `${first}\n\n[KEYHUSH.md is longer than ${MAX_MEMORY_BYTES / 1024} KB. Only the first ${MAX_MEMORY_BYTES / 1024} KB is used.]\n`;
   } else {
     content = raw.toString('utf8');
   }

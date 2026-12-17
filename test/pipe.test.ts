@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import test, { type TestContext } from 'node:test';
-import { runPipeCommand, type PipeOutput } from '../src/commands/pipe.js';
+import {
+  MAX_STDIN_BYTES,
+  readStdinText,
+  runPipeCommand,
+  type PipeOutput,
+} from '../src/commands/pipe.js';
 import { createDefaultConfig, withCostCap, withProvider, type Config } from '../src/config/config.js';
 import type { KeyStore, ResolvedKey } from '../src/config/key-store.js';
 import type { ConfigPaths } from '../src/config/paths.js';
@@ -72,6 +78,7 @@ interface RunOptions {
   stderrIsTTY?: boolean;
   config?: Config | null;
   omitConfig?: boolean;
+  stdin?: NodeJS.ReadStream;
   paths?: ConfigPaths;
   keys?: KeyMap;
   keysError?: Error;
@@ -99,7 +106,7 @@ async function runPipe(t: TestContext, options: RunOptions = {}) {
   const baseOptions = {
     keys,
     providers,
-    stdinText: options.stdinText ?? '',
+    ...(options.stdin ? { stdin: options.stdin } : { stdinText: options.stdinText ?? '' }),
     stdout: out.output,
     stderr: err.output,
     cwd,
@@ -536,4 +543,82 @@ test('accessible pipe errors and spend cap messages are plain single sentences w
   assert.ok(!nothing.stderr.includes('\x1b'));
   assert.match(nothing.stderr, /Nothing to send/);
   assert.equal(nothing.stderr.trim().split('\n').length, 1);
+});
+
+test('piped stdin is capped at 1 MiB with a clear plain error and exit 1', async (t) => {
+  const tooBig = 'a'.repeat(MAX_STDIN_BYTES + 1);
+  const direct = await runPipe(t, { stdinText: tooBig });
+  assert.equal(direct.code, 1);
+  assert.equal(direct.chats.length, 0);
+  assert.equal(direct.stdout, '');
+  assert.match(direct.stderr, /Piped input is larger than 1 MB/);
+  assert.match(direct.stderr, /short summary or file name/);
+  assert.equal(direct.stderr.trim().split('\n').length, 1);
+
+  const streamed = Readable.from([Buffer.alloc(MAX_STDIN_BYTES + 10, 0x61)]) as unknown as NodeJS.ReadStream;
+  await assert.rejects(() => readStdinText(streamed), /larger than 1 MB/);
+
+  // Exactly the cap is accepted.
+  const atCap = await runPipe(t, { stdinText: 'b'.repeat(MAX_STDIN_BYTES) });
+  assert.equal(atCap.code, 0);
+  assert.equal(atCap.chats.length, 1);
+});
+
+test('whitespace-only replies fail as empty and are not written to stdout', async (t) => {
+  const result = await runPipe(t, {
+    prompt: 'Hello',
+    stdoutIsTTY: true,
+    stderrIsTTY: true,
+    onChat: async (_request, onText) => {
+      onText('   \n\t  ');
+    },
+  });
+  assert.equal(result.code, 1);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /empty reply/i);
+});
+
+test('truncated, blocked and interrupted streams exit non-zero with clear errors', async (t) => {
+  for (const [kind, message, hint] of [
+    ['truncated', 'The reply stopped at the length limit.', 'Ask for a shorter answer.'],
+    ['blocked', 'The provider blocked the reply.', 'Rephrase your message and try again.'],
+    ['interrupted', 'The reply was cut off before it finished.', 'Check your connection and try again.'],
+  ] as const) {
+    const result = await runPipe(t, {
+      prompt: 'Hello',
+      onChat: async (_request, onText) => {
+        onText('partial');
+        throw new ProviderError(message, { kind, hint });
+      },
+    });
+    assert.equal(result.code, 1, kind);
+    assert.equal(result.stdout, 'partial', kind);
+    assert.match(result.stderr, /error:/, kind);
+    assert.equal(result.stderr.trim().split('\n').length, 1, kind);
+  }
+});
+
+test('plain theme keeps the spinner on an interactive terminal', async (t) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const config: Config = { ...createDefaultConfig(), theme: 'plain' };
+  const promise = runPipe(t, {
+    prompt: 'Hello',
+    stdoutIsTTY: true,
+    stderrIsTTY: true,
+    config,
+    env: {},
+    onChat: async (_request, onText) => {
+      await gate;
+      onText('Hi');
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  release();
+  const result = await promise;
+  assert.equal(result.code, 0);
+  assert.ok(SPINNER_WORDS.some((word) => result.stderr.includes(word)));
+  assert.equal(result.stdout, 'Hi\n');
 });

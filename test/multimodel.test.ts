@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { runChat } from '../src/commands/chat.js';
 import { createDefaultConfig, withProvider, type Config } from '../src/config/config.js';
+import { estimateMessagesTokens, estimateTokens } from '../src/cost/cost.js';
 import type { KeyStore, ResolvedKey } from '../src/config/key-store.js';
 import { ProviderError } from '../src/errors.js';
 import { PROVIDER_IDS } from '../src/providers/catalog.js';
@@ -61,6 +62,32 @@ interface RunOptions {
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+class InteractiveInput implements LineInput {
+  readonly interactive = true;
+  closed = false;
+  private index = 0;
+
+  constructor(private readonly lines: readonly string[]) {}
+
+  next(): Promise<string | null> {
+    if (this.closed) return Promise.resolve(null);
+    if (this.index >= this.lines.length) return Promise.resolve(null);
+    const line = this.lines[this.index] ?? '';
+    this.index++;
+    return Promise.resolve(line);
+  }
+
+  setStyle(): void {}
+
+  onInterrupt(): void {}
+
+  close(): void {
+    this.closed = true;
+  }
+}
+
+const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
 
 async function run(options: RunOptions) {
   const cwd = options.cwd ?? process.cwd();
@@ -951,6 +978,173 @@ test('/duo writer error is redacted and does not leave a partial exchange in his
   assert.match(combined, /Writer failed/);
   assert.ok(!result.err.includes(groqKey));
   assert.ok(!result.out.includes(groqKey));
+});
+
+test('/compare waits for visible rendered text before printing a model header', async (t) => {
+  const cwd = await makeWorkDir(t);
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let captured = '';
+  const pending = run({
+    config: baseConfig('groq', 'openai/gpt-oss-120b'),
+    cwd,
+    keys: { groq: fakeGroqKey(), openrouter: fakeOpenRouterKey() },
+    lines: [
+      '/compare groq:openai/gpt-oss-120b | openrouter:meta-llama/llama-3.3-70b-instruct Explain this',
+      '/exit',
+    ],
+    onOut: (text) => {
+      captured += text;
+    },
+    chat: async ({ id, onText }) => {
+      if (id === 'groq') {
+        onText('FAST ');
+        await gate;
+        onText('TEXT');
+      } else {
+        onText('Slow reply\n');
+      }
+    },
+  });
+  try {
+    await delay(20);
+    assert.ok(!captured.includes('── groq:openai/gpt-6-luna ──') && !captured.includes('── groq:openai/gpt-oss-120b ──'));
+    assert.ok(!captured.includes('FAST'), 'partial line before a newline must not be printed yet');
+  } finally {
+    release();
+  }
+  const result = await pending;
+  assert.ok(result.out.includes('── groq:openai/gpt-oss-120b ──'));
+  assert.ok(result.out.includes('FAST TEXT'));
+  assert.ok(result.out.includes('Slow reply'));
+});
+
+test('/duo does not save the pair or say nothing was sent when the checker cap stops the run', async (t) => {
+  const cwd = await makeWorkDir(t);
+  const config = baseConfig('openai', 'gpt-6-luna');
+  config.costCaps = { groq: 0.000001 };
+  const input = new InteractiveInput([
+    '/duo openai:gpt-6-luna | groq:openai/gpt-oss-120b :: Review this',
+    'n',
+    '/cost',
+    '/exit',
+  ]);
+  const result = await run({
+    config,
+    cwd,
+    input,
+    keys: { openai: fakeOpenAIKey(), groq: fakeGroqKey() },
+    chat: async ({ request, onText }) => {
+      onText(lastMessageText(request).includes('Draft answer') ? 'checker' : 'writer draft');
+    },
+  });
+  assert.equal(result.chats.length, 1, 'only the writer should have run');
+  assert.ok(!result.saved.some((next) => next.multi?.duo?.length === 2), 'the pair must not be saved yet');
+  assert.ok(result.out.includes('Continue anyway? [y/N]'));
+  assert.ok(result.out.includes('The writer reply was already sent and counted.'));
+  assert.ok(!result.out.includes('Nothing was sent'));
+  assert.match(result.out, /requests\s+1\b/);
+});
+
+test('pending images are refused by compare, duo and swarm until /image off', async (t) => {
+  const cwd = await makeWorkDir(t);
+  await writeFile(path.join(cwd, 'photo.png'), PNG_BYTES);
+  const config = baseConfig('openai', 'gpt-6-luna');
+  config.models.groq = 'openai/gpt-oss-120b';
+  config.models.openrouter = 'openrouter/free';
+  const result = await run({
+    config,
+    cwd,
+    keys: { openai: fakeOpenAIKey(), groq: fakeGroqKey(), openrouter: fakeOpenRouterKey() },
+    lines: [
+      '/image photo.png',
+      '/image',
+      '/compare what is this?',
+      '/duo review this',
+      '/swarm do this',
+      '/status',
+      '/image off',
+      '/image',
+      '/exit',
+    ],
+  });
+  assert.equal(result.chats.length, 0);
+  for (const command of ['compare', 'duo', 'swarm']) {
+    assert.ok(result.err.includes(`/image off before using /${command}.`));
+  }
+  assert.ok(result.out.includes('Attached: photo.png'));
+  assert.ok(result.out.includes('Attached image removed.'));
+  const tail = result.out.slice(result.out.lastIndexOf('/image off'));
+  assert.ok(tail.includes('No image attached.'));
+});
+
+test('/compare records failed-model usage in /cost', async (t) => {
+  const cwd = await makeWorkDir(t);
+  const result = await run({
+    config: baseConfig('groq', 'openai/gpt-oss-120b'),
+    cwd,
+    keys: { groq: fakeGroqKey(), openrouter: fakeOpenRouterKey() },
+    lines: [
+      '/compare groq:openai/gpt-oss-120b | openrouter:meta-llama/llama-3.3-70b-instruct Explain this',
+      '/cost',
+      '/exit',
+    ],
+    chat: async ({ id, onText }) => {
+      if (id === 'groq') throw new ProviderError('Groq failed', { kind: 'server' });
+      onText('OpenRouter answer\n');
+    },
+  });
+  assert.match(result.out, /requests\s+2\b/);
+  assert.ok(result.out.includes('Stopped and failed calls are included.'));
+});
+
+test('/swarm recomputes the merger estimate from the real worker replies', async (t) => {
+  const cwd = await makeWorkDir(t);
+  const config = baseConfig('openai', 'gpt-6-luna');
+  config.models.groq = 'openai/gpt-oss-120b';
+  config.models.openrouter = 'openrouter/free';
+  const result = await run({
+    config,
+    cwd,
+    keys: { openai: fakeOpenAIKey(), groq: fakeGroqKey(), openrouter: fakeOpenRouterKey() },
+    usage: null,
+    lines: [
+      '/swarm groq:openai/gpt-oss-120b, openrouter:openrouter/free, openai:gpt-6-luna :: Write a tagline',
+      'y',
+      '/cost',
+      '/exit',
+    ],
+    chat: async ({ id, request, onText }) => {
+      if (allMessageText(request).includes('merging several model replies')) {
+        onText('MERGED');
+      } else if (id === 'groq') {
+        onText('G'.repeat(12000));
+      } else if (id === 'openrouter') {
+        onText('O'.repeat(8000));
+      } else {
+        onText('A'.repeat(4000));
+      }
+    },
+  });
+  assert.equal(result.chats.length, 4);
+  const replyFor = (entry: (typeof result.chats)[number]): string => {
+    if (allMessageText(entry.request).includes('merging several model replies')) return 'MERGED';
+    if (entry.id === 'groq') return 'G'.repeat(12000);
+    if (entry.id === 'openrouter') return 'O'.repeat(8000);
+    return 'A'.repeat(4000);
+  };
+  let promptTotal = 0;
+  let completionTotal = 0;
+  for (const entry of result.chats) {
+    promptTotal += estimateMessagesTokens(entry.request.messages);
+    completionTotal += estimateTokens(replyFor(entry));
+  }
+  assert.ok(
+    result.out.includes(`tokens    ${promptTotal + completionTotal} total (${promptTotal} in, ${completionTotal} out)`),
+    'merger token estimate should use the real merger messages',
+  );
 });
 
 function afterStatus(out: string): string {

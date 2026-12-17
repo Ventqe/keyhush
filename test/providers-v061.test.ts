@@ -642,3 +642,66 @@ test('Cohere adapter ignores unknown events and reports malformed stream events 
     },
   );
 });
+
+test('Cohere stream hardening requires message-end, maps MAX_TOKENS and accepts text/plain JSON', async () => {
+  const raw = fakeKey('cohere');
+  const message = [{ role: 'user' as const, content: 'Hi' }];
+  const delta = 'event: content-delta\ndata: {"type":"content-delta","delta":{"message":{"content":{"text":"part"}}}}\n\n';
+
+  const cut = mockFetch(() => sseResponse([delta]));
+  await assert.rejects(
+    () => createProviders(cut.fetchImpl).cohere.chat({ model: COHERE_MODEL, apiKey: new Secret(raw), messages: message }, () => {}),
+    (error: unknown) => error instanceof ProviderError && error.kind === 'interrupted',
+  );
+
+  const truncated = mockFetch(() =>
+    sseResponse([
+      delta,
+      'event: message-end\ndata: {"type":"message-end","delta":{"finish_reason":"MAX_TOKENS"}}\n\n',
+    ]),
+  );
+  const chunks: string[] = [];
+  await assert.rejects(
+    () =>
+      createProviders(truncated.fetchImpl).cohere.chat(
+        { model: COHERE_MODEL, apiKey: new Secret(raw), messages: message },
+        (text) => chunks.push(text),
+      ),
+    (error: unknown) => error instanceof ProviderError && error.kind === 'truncated',
+  );
+  assert.deepEqual(chunks, ['part']);
+
+  const plain = mockFetch(
+    () =>
+      new Response(
+        JSON.stringify({
+          message: { content: [{ type: 'text', text: 'plain json' }] },
+          finish_reason: 'COMPLETE',
+          usage: { tokens: { input_tokens: 3, output_tokens: 2 } },
+        }),
+        { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' } },
+      ),
+  );
+  const plainChunks: string[] = [];
+  await createProviders(plain.fetchImpl).cohere.chat(
+    { model: COHERE_MODEL, apiKey: new Secret(raw), messages: message },
+    (text) => plainChunks.push(text),
+  );
+  assert.deepEqual(plainChunks, ['plain json']);
+
+  const encoder = new TextEncoder();
+  const hanging = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode('event: content-delta\ndata: {"type":"content-delta","delta":{"message":{"content":{"text":"slow"}}}}\n\n'));
+    },
+  });
+  const idle = mockFetch(() => new Response(hanging, { status: 200, headers: { 'content-type': 'text/event-stream' } }));
+  await assert.rejects(
+    () =>
+      createProviders(idle.fetchImpl).cohere.chat(
+        { model: COHERE_MODEL, apiKey: new Secret(raw), messages: message, idleTimeoutMs: 25 },
+        () => {},
+      ),
+    (error: unknown) => error instanceof ProviderError && error.kind === 'timeout',
+  );
+});

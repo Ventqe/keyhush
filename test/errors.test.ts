@@ -77,6 +77,17 @@ test('network and timeout errors are plain and do not show raw network codes', (
   assert.match(timeout.message, /did not respond in time/);
   assert.match(timeout.message, /try again/i);
   assert.ok(!timeout.message.includes('30 seconds'));
+
+  const tls = describeError(
+    new ProviderError('Could not verify the TLS certificate for OpenAI at api.openai.com (DEPTH_ZERO_SELF_SIGNED_CERT).', {
+      kind: 'network',
+      hint: 'Check your network or proxy, or use a valid HTTPS endpoint. Do not turn off certificate checks.',
+      provider: 'OpenAI',
+    }),
+  );
+  assert.match(tls.message, /TLS certificate for OpenAI/i);
+  assert.match(tls.message, /Do not turn off certificate checks/i);
+  assert.doesNotMatch(tls.message, /\bECONNREFUSED\b|DEPTH_ZERO/);
 });
 
 test('rate limit errors say what happened and what to do next without raw status codes', () => {

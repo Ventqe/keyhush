@@ -1,5 +1,6 @@
 import { getCompletion, type CompletionContext } from './completion.js';
 import type { LineInput } from './line-input.js';
+import type { Style } from './style.js';
 
 export interface PlainInputOptions {
   /** Prompt used when next() is called without one. Must be plain text. */
@@ -33,6 +34,8 @@ export class PlainInput implements LineInput {
   private cursor = 0;
   private currentPrompt = '';
   private pending = '';
+  /** Hidden draft used when input arrives while no prompt is waiting. */
+  private idleBuffer: string[] = [];
   private rawEnabled = false;
   private closed = false;
   private suggestions: string[] = [];
@@ -93,6 +96,7 @@ export class PlainInput implements LineInput {
     this.buffer = [];
     this.cursor = 0;
     this.suggestions = [];
+    this.idleBuffer = [];
     this.currentPrompt = stripAnsi(promptText ?? this.defaultPrompt);
     return new Promise((resolve) => {
       this.waiting = { resolve };
@@ -103,6 +107,9 @@ export class PlainInput implements LineInput {
   onInterrupt(handler: () => void): void {
     this.interruptHandler = handler;
   }
+
+  // PlainInput never emits styling, so a theme change needs no other work.
+  setStyle(_style: Style): void {}
 
   setCompletionContext(context: CompletionContext): void {
     this.completion = context;
@@ -133,6 +140,7 @@ export class PlainInput implements LineInput {
 
     while (index < text.length) {
       const ch = text[index] ?? '';
+      const idle = this.waiting === null;
 
       if (ch === '\x1b') {
         const rest = text.slice(index);
@@ -166,10 +174,43 @@ export class PlainInput implements LineInput {
         this.buffer = [];
         this.cursor = 0;
         this.suggestions = [];
-        this.output.write('\n');
+        this.idleBuffer = [];
+        if (!idle) this.output.write('\n');
         if (this.interruptHandler) this.interruptHandler();
         else this.close();
         return;
+      }
+
+      if (idle) {
+        // Typing during a reply: collect complete lines without echoing or
+        // submitting them. The next prompt consumes them in order.
+        if (ch === '\r') {
+          if (text[index + 1] === '\n') index++;
+          const value = this.idleBuffer.join('');
+          this.idleBuffer = [];
+          this.queue.push(value);
+          index++;
+          continue;
+        }
+        if (ch === '\n') {
+          const value = this.idleBuffer.join('');
+          this.idleBuffer = [];
+          this.queue.push(value);
+          index++;
+          continue;
+        }
+        if (ch === '\x7f' || ch === '\b') {
+          this.idleBuffer.pop();
+          index++;
+          continue;
+        }
+        if (ch === '\t' || ch === '\x04' || ch < ' ') {
+          index++;
+          continue;
+        }
+        this.idleBuffer.push(ch);
+        index++;
+        continue;
       }
 
       if (ch === '\x04') {

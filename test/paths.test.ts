@@ -67,7 +67,10 @@ test('resolveConfigPaths rejects a config folder inside a Git repo', async (t) =
         env: { KEYHUSH_CONFIG_DIR: path.join(repo, '.keyhush') },
         homeDir: base,
       }),
-    (error: unknown) => error instanceof ConfigSecurityError && /inside a project or Git repository/.test(error.message),
+    (error: unknown) =>
+      error instanceof ConfigSecurityError &&
+      /inside a project or Git repository/.test(error.message) &&
+      /KEYHUSH_CONFIG_DIR=\/outside\/repo/.test(error.hint ?? ''),
   );
 });
 
@@ -160,4 +163,41 @@ test('a non-repo working folder may contain the OS config folder (for example ru
     packageRoot: path.join(base, 'pkg'),
   });
   assert.equal(paths.configDir, path.join(xdg, 'keyhush'));
+});
+
+test('the default OS config folder is exempt from a Git repo rooted at the home folder', async (t) => {
+  const base = await makeTempDir(t);
+  const home = path.join(base, 'home');
+  const project = path.join(home, 'projects', 'app');
+  await mkdir(path.join(home, '.git'), { recursive: true });
+  await mkdir(project, { recursive: true });
+
+  const paths = await resolveConfigPaths({
+    cwd: project,
+    env: {},
+    homeDir: home,
+    platform: 'linux',
+    packageRoot: path.join(base, 'pkg'),
+  });
+  assert.equal(paths.configDir, path.join(home, '.config', 'keyhush'));
+  await paths.assertSafe();
+});
+
+test('an explicit KEYHUSH_CONFIG_DIR inside a home Git repo is still refused with an example', async (t) => {
+  const base = await makeTempDir(t);
+  const home = path.join(base, 'home');
+  await mkdir(path.join(home, '.git'), { recursive: true });
+
+  await assert.rejects(
+    () =>
+      resolveConfigPaths({
+        cwd: home,
+        env: { KEYHUSH_CONFIG_DIR: path.join(home, '.keyhush') },
+        homeDir: home,
+        platform: 'linux',
+        packageRoot: path.join(base, 'pkg'),
+      }),
+    (error: unknown) =>
+      error instanceof ConfigSecurityError && /KEYHUSH_CONFIG_DIR=\/outside\/repo/.test(error.hint ?? ''),
+  );
 });

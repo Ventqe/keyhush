@@ -19,8 +19,10 @@ export type ProviderErrorKind =
   | 'aborted'
   | 'auth'
   | 'bad_request'
+  | 'blocked'
   | 'empty'
   | 'http'
+  | 'interrupted'
   | 'missing_model'
   | 'network'
   | 'not_found'
@@ -29,7 +31,8 @@ export type ProviderErrorKind =
   | 'redirect'
   | 'server'
   | 'stream'
-  | 'timeout';
+  | 'timeout'
+  | 'truncated';
 
 export interface ProviderErrorOptions {
   kind: ProviderErrorKind;
@@ -446,16 +449,26 @@ function describeProviderError(error: ProviderError): ErrorInfo {
       return result(appendDetail(appendUnique(what, next), detail));
     }
     case 'network': {
+      if (/certificate|TLS|SSL/i.test(raw)) {
+        const what = label ? `Could not verify the TLS certificate for ${label}.` : 'Could not verify the TLS certificate.';
+        const next = hint ?? 'Check your network or proxy, or use a valid HTTPS endpoint. Do not turn off certificate checks.';
+        return result(appendUnique(what, next));
+      }
       const what = label ? `Cannot reach ${label}.` : 'Cannot reach the service.';
-      const next = 'Check your internet connection and try again.';
+      const next = hint ?? 'Check your internet connection and try again.';
       return result(appendUnique(what, next));
     }
     case 'timeout': {
       const what = label ? `${label} did not respond in time.` : 'The service did not respond in time.';
-      const next = 'Check your internet connection and the endpoint, then try again.';
+      const next = hint ?? 'Check your internet connection and the endpoint, then try again.';
       return result(appendUnique(what, next));
     }
     case 'rate_limit': {
+      if (hint && /add credits|raise the limit|switch provider/i.test(hint)) {
+        const what = `${who} account is out of credits or over its limit.`;
+        const next = 'Add credits, raise the limit, or switch provider with /provider.';
+        return result(appendDetail(appendUnique(what, next), detail));
+      }
       const what = `${who} is rate limiting requests right now.`;
       const next = 'Wait a moment and try again. If it keeps happening, check your provider quota or billing.';
       return result(appendDetail(appendUnique(what, next), detail));
@@ -538,6 +551,21 @@ function describeProviderError(error: ProviderError): ErrorInfo {
       const what = `${who} returned an error.`;
       const next = hint ?? 'Try again. If it keeps happening, run `keyhush init` to check your setup.';
       return result(appendDetail(appendUnique(what, next), detail));
+    }
+    case 'truncated': {
+      const what = detail || raw ? ensureSentence(detail || raw) : `${who} stopped the reply before it finished.`;
+      const next = hint ?? 'Ask for a shorter answer, or use /clear to start a fresh conversation.';
+      return result(appendUnique(what, next));
+    }
+    case 'blocked': {
+      const what = detail || raw ? ensureSentence(detail || raw) : `${who} blocked the reply.`;
+      const next = hint ?? 'Rephrase your message and try again.';
+      return result(appendUnique(what, next));
+    }
+    case 'interrupted': {
+      const what = detail || raw ? ensureSentence(detail || raw) : `${who} connection closed before the reply finished.`;
+      const next = hint ?? 'Check your connection and try again.';
+      return result(appendUnique(what, next));
     }
     case 'aborted': {
       const what = /stopped/i.test(detail || raw) ? ensureSentence(detail || raw) : 'The request was stopped.';

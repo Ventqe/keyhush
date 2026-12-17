@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { TestContext } from 'node:test';
 import { resolveConfigPaths, type ConfigPaths } from '../src/config/paths.js';
 import type { LineInput } from '../src/ui/line-input.js';
+import type { Style } from '../src/ui/style.js';
 
 export async function makeTempDir(t: TestContext, prefix = 'keyhush-test-'): Promise<string> {
   const dir = await mkdtemp(path.join(os.tmpdir(), prefix));
@@ -85,9 +86,15 @@ export class ScriptedInput implements LineInput {
     this.lines = [...lines];
   }
 
+  readonly styles: Style[] = [];
+
   next(): Promise<string | null> {
     if (this.closed) return Promise.resolve(null);
     return Promise.resolve(this.lines.length > 0 ? (this.lines.shift() ?? null) : null);
+  }
+
+  setStyle(style: Style): void {
+    this.styles.push(style);
   }
 
   onInterrupt(handler: () => void): void {

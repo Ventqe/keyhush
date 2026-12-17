@@ -34,7 +34,7 @@ export function providerSupportsImages(provider: ProviderId): boolean {
 export function imageNotSupportedError(provider: ProviderId): string {
   if (providerSupportsImages(provider)) return '';
   const label = PROVIDERS[provider]?.label ?? provider;
-  return `${label} does not support images in keyhush. Switch provider with /provider, or remove the image with /clear.`;
+  return `${label} does not support images in keyhush. Switch provider with /provider, or remove the image with /image off.`;
 }
 
 /** Human-readable size, for example "512 bytes", "245 KB", "1.2 MB". */

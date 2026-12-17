@@ -18,37 +18,147 @@ const ORDERED_RE = /^(\s*)(\d+)[.)][ \t]+(.*)$/;
 const TABLE_ROW_RE = /^\s*\|.*\|\s*$/;
 const TABLE_SEP_RE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/;
 
-const INLINE_PATTERN =
-  /(`+)([^`\n]+?)\1|\*\*([^*\n]+?)\*\*|__([^_\n]+?)__|~~([^~\n]+?)~~|\*([^*\n]+?)\*|_([^_\n]+?)_|\[([^\]\n]+)\]\(([^)\s]+)\)/g;
+function isWhitespace(ch: string | undefined): boolean {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === undefined;
+}
+
+function isWordChar(ch: string | undefined): boolean {
+  return ch !== undefined && /[\p{L}\p{N}_]/u.test(ch);
+}
+
+function delimiterRun(text: string, index: number, ch: string): number {
+  let end = index;
+  while (end < text.length && text[end] === ch) end++;
+  return end - index;
+}
+
+/** Find a closing emphasis delimiter that follows the Markdown flanking rules. */
+function findEmphasisClose(text: string, start: number, delimiter: string, underscore: boolean): number {
+  let search = start;
+  for (;;) {
+    const at = text.indexOf(delimiter, search);
+    if (at === -1) return -1;
+    const before = text[at - 1];
+    const after = text[at + delimiter.length];
+    const canClose = !isWhitespace(before) && at > start && (!underscore || !isWordChar(after));
+    if (canClose) return at;
+    search = at + 1;
+  }
+}
 
 /** Small inline markdown pass: code, bold, italic, strike and links. */
 export function renderInline(text: string, style: Style): string {
-  return text.replace(
-    INLINE_PATTERN,
-    (
-      match: string,
-      _ticks: string | undefined,
-      code: string | undefined,
-      boldStar: string | undefined,
-      boldUnder: string | undefined,
-      strike: string | undefined,
-      italicStar: string | undefined,
-      italicUnder: string | undefined,
-      linkText: string | undefined,
-      linkUrl: string | undefined,
-    ): string => {
-      if (code !== undefined) return style.code(code);
-      if (boldStar !== undefined) return style.bold(boldStar);
-      if (boldUnder !== undefined) return style.bold(boldUnder);
-      if (strike !== undefined) return style.strike(strike);
-      if (italicStar !== undefined) return style.italic(italicStar);
-      if (italicUnder !== undefined) return style.italic(italicUnder);
-      if (linkText !== undefined && linkUrl !== undefined) {
-        return `${style.link(linkText)} ${style.dim(`(${linkUrl})`)}`;
+  let out = '';
+  let i = 0;
+
+  while (i < text.length) {
+    const ch = text[i] ?? '';
+
+    // Code spans stay literal: underscores and asterisks inside are never styling.
+    if (ch === '`') {
+      const run = delimiterRun(text, i, '`');
+      const delimiter = '`'.repeat(run);
+      const close = text.indexOf(delimiter, i + run);
+      if (close !== -1) {
+        const content = text.slice(i + run, close);
+        if (content.length > 0 && !content.includes('\n') && !content.includes('`')) {
+          out += style.code(content);
+          i = close + run;
+          continue;
+        }
       }
-      return match;
-    },
-  );
+      out += text.slice(i, i + run);
+      i += run;
+      continue;
+    }
+
+    if (ch === '~' && text.startsWith('~~', i)) {
+      const close = text.indexOf('~~', i + 2);
+      if (close !== -1) {
+        const content = text.slice(i + 2, close);
+        if (content.length > 0 && !content.includes('\n') && !content.includes('~')) {
+          out += style.strike(content);
+          i = close + 2;
+          continue;
+        }
+      }
+      out += '~~';
+      i += 2;
+      continue;
+    }
+
+    if (ch === '[') {
+      const linkClose = text.indexOf('](', i + 1);
+      if (linkClose !== -1) {
+        const linkText = text.slice(i + 1, linkClose);
+        const urlEnd = text.indexOf(')', linkClose + 2);
+        if (urlEnd !== -1) {
+          const linkUrl = text.slice(linkClose + 2, urlEnd);
+          if (
+            linkText.length > 0 &&
+            linkUrl.length > 0 &&
+            !linkText.includes(']') &&
+            !linkText.includes('\n') &&
+            !linkUrl.includes('\n') &&
+            !/\s/.test(linkUrl)
+          ) {
+            out += `${style.link(linkText)} ${style.dim(`(${linkUrl})`)}`;
+            i = urlEnd + 1;
+            continue;
+          }
+        }
+      }
+      out += ch;
+      i += 1;
+      continue;
+    }
+
+    if (ch === '*' || ch === '_') {
+      const underscore = ch === '_';
+      const run = delimiterRun(text, i, ch);
+      const next = text[i + run];
+      const prev = text[i - 1];
+
+      // Markdown emphasis rules:
+      // - no underscore emphasis inside words (foo_bar_baz, snake_case)
+      // - * cannot open before whitespace and cannot close after whitespace (2 * 3 * 4)
+      // Globs and filenames such as `calc_*.py` or `src/*.ts` must stay literal.
+      const globLike = !underscore && (next === '.' || next === '/');
+      const canOpen =
+        (run === 1 || run === 2 || run === 3) &&
+        !isWhitespace(next) &&
+        !globLike &&
+        (!underscore || !isWordChar(prev));
+
+      if (canOpen) {
+        const delimiter = ch.repeat(run);
+        const close = findEmphasisClose(text, i + run, delimiter, underscore);
+        if (close !== -1) {
+          const content = text.slice(i + run, close);
+          if (content.length > 0) {
+            const styled =
+              run === 3
+                ? style.bold(style.italic(content))
+                : run === 2
+                  ? style.bold(content)
+                  : style.italic(content);
+            out += styled;
+            i = close + run;
+            continue;
+          }
+        }
+      }
+
+      out += text.slice(i, i + run);
+      i += run;
+      continue;
+    }
+
+    out += ch;
+    i += 1;
+  }
+
+  return out;
 }
 
 /**

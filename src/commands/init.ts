@@ -2,7 +2,8 @@ import { createDefaultConfig, saveConfig, withKeyScanShown, withProvider, type C
 import { formatKeyScan, scanSavedKeys, shouldSkipKeyScan } from '../config/key-scan.js';
 import { normalizeApiKey, type KeyStore, type ResolvedKey, type SaveKeyResult } from '../config/key-store.js';
 import type { ConfigPaths } from '../config/paths.js';
-import { describeError, formatErrorText } from '../errors.js';
+import { ProviderError, describeError, formatErrorText } from '../errors.js';
+import { normalizeModelId } from '../multimodel.js';
 import {
   LOCAL_PROVIDER_IDS,
   MORE_CLOUD_PROVIDER_IDS,
@@ -58,6 +59,14 @@ function sourceLabel(info: ResolvedKey): string {
   return 'owner-only file fallback';
 }
 
+function isAuthFailure(error: unknown): boolean {
+  if (error instanceof ProviderError) {
+    return error.kind === 'auth' || error.status === 401 || error.status === 403;
+  }
+  const status = (error as { status?: unknown } | null)?.status;
+  return status === 401 || status === 403;
+}
+
 function prioritize(models: readonly ModelInfo[], preferred: string): ModelInfo[] {
   return [...models].sort((a, b) => {
     const aPreferred = a.id === preferred ? 1 : 0;
@@ -83,6 +92,7 @@ export async function runInit(deps: InitDeps, prompter: Prompter): Promise<boole
 
 async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
   const style = deps.style;
+  const fresh = deps.existing === null;
   const existing = deps.existing ?? createDefaultConfig();
   const say = (text = ''): void => prompter.say(text);
 
@@ -108,9 +118,11 @@ async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
         fallback ? `Model ID [${fallback}]: ` : 'Model ID: ',
         fallback ? { defaultValue: fallback } : {},
       );
-      const trimmed = raw.trim();
-      if (trimmed && trimmed.length <= 300 && !/[\r\n]/.test(trimmed)) return trimmed;
-      say(style.red('Enter a valid model ID (one line, up to 300 characters).'));
+      try {
+        return normalizeModelId(raw);
+      } catch (error) {
+        say(style.red(describeError(error).message));
+      }
     }
   };
 
@@ -160,11 +172,22 @@ async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
     { label: 'Local models (no key)', value: 'local-providers', hint: 'Ollama, LM Studio, llama.cpp' },
     { label: 'Custom endpoint', value: 'custom', hint: PROVIDERS.custom.access },
   ];
-  let currentIndex = providerChoices.findIndex((choice) => choice.value === existing.provider);
+  let defaultProvider: ProviderId = existing.provider;
+  if (fresh) {
+    let ollamaRunning = false;
+    try {
+      ollamaRunning = deps.checkOllama ? (await deps.checkOllama()).running : false;
+    } catch {
+      ollamaRunning = false;
+    }
+    // Fresh setup starts on a free option: local Ollama when it is running, otherwise Groq's free plan.
+    defaultProvider = ollamaRunning ? 'ollama' : 'groq';
+  }
+  let currentIndex = providerChoices.findIndex((choice) => choice.value === defaultProvider);
   if (currentIndex === -1) {
-    if (MORE_CLOUD_PROVIDER_IDS.includes(existing.provider)) {
+    if (MORE_CLOUD_PROVIDER_IDS.includes(defaultProvider)) {
       currentIndex = providerChoices.findIndex((choice) => choice.value === 'more-providers');
-    } else if (LOCAL_PROVIDER_IDS.includes(existing.provider)) {
+    } else if (LOCAL_PROVIDER_IDS.includes(defaultProvider)) {
       currentIndex = providerChoices.findIndex((choice) => choice.value === 'local-providers');
     }
   }
@@ -177,7 +200,7 @@ async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
       value: id,
       hint: PROVIDERS[id].access,
     }));
-    const moreDefault = Math.max(0, MORE_CLOUD_PROVIDER_IDS.indexOf(existing.provider));
+    const moreDefault = Math.max(0, MORE_CLOUD_PROVIDER_IDS.indexOf(defaultProvider));
     provider = await choose('Choose a cloud provider:', moreChoices, moreDefault);
   } else if (pickedMenu === 'local-providers') {
     const localChoices: Choice<ProviderId>[] = LOCAL_PROVIDER_IDS.map((id) => ({
@@ -185,7 +208,7 @@ async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
       value: id,
       hint: PROVIDERS[id].access,
     }));
-    const localDefault = Math.max(0, LOCAL_PROVIDER_IDS.indexOf(existing.provider));
+    const localDefault = Math.max(0, LOCAL_PROVIDER_IDS.indexOf(defaultProvider));
     provider = await choose('Choose a local provider:', localChoices, localDefault);
   } else {
     // A typed value from a prompter can still be a direct provider id (used by tests and shortcuts).
@@ -301,9 +324,24 @@ async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
     const effective = await deps.keys.get('custom');
 
     let listed: ModelInfo[] | null = null;
+    let keyChecked = false;
     try {
       listed = await deps.providers.custom.listModels({ apiKey: effective?.secret, baseUrl });
+      if (effective) keyChecked = true;
     } catch (error) {
+      if (isAuthFailure(error)) {
+        if (saveResult && effective?.source !== 'env') {
+          await deps.keys.delete('custom').catch(() => undefined);
+        }
+        const info = describeError(error);
+        say(`${style.red('error:')} ${formatErrorText(info)}`);
+        say(
+          saveResult && effective?.source !== 'env'
+            ? 'The rejected key was removed and setup was not saved.'
+            : 'Setup was not saved.',
+        );
+        return false;
+      }
       const info = describeError(error);
       say(style.yellow('Could not list models from this endpoint:') + ` ${style.dim(info.message)}`);
     }
@@ -324,8 +362,11 @@ async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
     say(`  provider  ${PROVIDERS.custom.label}`);
     say(`  endpoint  ${baseUrl}`);
     say(`  model     ${model}`);
-    if (effective) say(`  key       ${effective.secret.toString()} (${sourceLabel(effective)})`);
-    else say('  key       no key (optional)');
+    if (effective) {
+      say(`  key       ${effective.secret.toString()} (${sourceLabel(effective)}${keyChecked ? '' : ', not checked'})`);
+    } else {
+      say('  key       no key (optional)');
+    }
     if (saveResult?.source === 'file') {
       say(style.yellow(`  note      OS keychain unavailable. Key saved to ${deps.paths.credentialsFile} with owner-only permissions (0600).`));
     } else if (saveResult?.source === 'keychain' && effective?.source !== 'env') {
@@ -348,6 +389,7 @@ async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
     existingInfo = null;
   }
 
+  if (meta.keysUrl) say(`Get a key here: ${meta.keysUrl}`);
   let rawKey = '';
   for (;;) {
     const kept = existingInfo ? `press Enter to keep ${existingInfo.secret.toString()}` : 'required';
@@ -376,6 +418,18 @@ async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
     return false;
   }
 
+  let keyChecked = false;
+  const discardRejectedKey = async (error: unknown): Promise<false> => {
+    const removeSaved = Boolean(saveResult) && effective.source !== 'env';
+    if (removeSaved) {
+      await deps.keys.delete(provider).catch(() => undefined);
+    }
+    const info = describeError(error);
+    say(`${style.red('error:')} ${formatErrorText(info)}`);
+    say(removeSaved ? 'The rejected key was removed and setup was not saved.' : 'Setup was not saved.');
+    return false;
+  };
+
   const preferred = existing.models[provider] ?? meta.defaultModel ?? '';
   let model: string;
 
@@ -391,6 +445,7 @@ async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
         model = await askModelText(preferred);
       }
     } catch (error) {
+      if (isAuthFailure(error)) return await discardRejectedKey(error);
       const info = describeError(error);
       say(style.yellow('Saved the key, but could not list OpenRouter models:') + ` ${style.dim(info.message)}`);
       model = await askModelText(preferred);
@@ -398,6 +453,7 @@ async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
   } else if (provider === 'groq') {
     try {
       const listed = await deps.providers.groq.listModels({ apiKey: effective.secret });
+      keyChecked = true;
       const chatModels = listed.filter((entry) => !NON_CHAT_GROQ.test(entry.id));
       const pool = chatModels.length > 0 ? chatModels : listed;
       if (pool.length > 0) {
@@ -406,6 +462,7 @@ async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
         model = await askModelText(preferred);
       }
     } catch (error) {
+      if (isAuthFailure(error)) return await discardRejectedKey(error);
       const info = describeError(error);
       say(style.yellow('Saved the key, but Groq did not return a model list:') + ` ${style.dim(info.message)}`);
       if (info.hint) say(style.dim(`  ${info.hint}`));
@@ -414,6 +471,7 @@ async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
   } else if (LISTING_CLOUD_PROVIDERS.has(provider)) {
     try {
       const listed = await deps.providers[provider].listModels({ apiKey: effective.secret });
+      keyChecked = true;
       if (listed.length > 0) {
         say(style.dim(`Found ${listed.length} model${listed.length === 1 ? '' : 's'} at ${meta.label}.`));
         model = await askModelChoice(listed, preferred, `Choose a ${meta.label} model:`);
@@ -421,12 +479,14 @@ async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
         model = await askModelText(preferred);
       }
     } catch (error) {
+      if (isAuthFailure(error)) return await discardRejectedKey(error);
       const info = describeError(error);
       say(style.yellow(`Saved the key, but ${meta.label} did not return a model list:`) + ` ${style.dim(info.message)}`);
       if (info.hint) say(style.dim(`  ${info.hint}`));
       model = await askModelText(preferred);
     }
   } else {
+    // Providers without a model list cannot check the key here.
     model = await askModelText(preferred);
   }
 
@@ -437,7 +497,7 @@ async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
   say(style.green('Setup complete.'));
   say(`  provider  ${meta.label}`);
   say(`  model     ${model}`);
-  say(`  key       ${effective.secret.toString()} (${sourceLabel(effective)})`);
+  say(`  key       ${effective.secret.toString()} (${sourceLabel(effective)}${keyChecked ? '' : ', not checked'})`);
   if (saveResult?.source === 'file') {
     say(style.yellow(`  note      OS keychain unavailable. Key saved to ${deps.paths.credentialsFile} with owner-only permissions (0600).`));
   } else if (saveResult?.source === 'keychain' && effective.source !== 'env') {
