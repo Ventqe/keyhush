@@ -6,6 +6,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-17
+
+### Added
+
+- `keyhush serve [--lan] [--host <address>] [--port <number>]`: a local web server that serves a mobile-friendly chat page for your phone. The PC holds the keys and makes the provider requests; the phone is only a screen and keyboard.
+  - Binds `127.0.0.1` (this PC only) by default. `--lan` binds `0.0.0.0` and `--host` binds one address. Network mode prints a clear plain-HTTP warning. Default port is `7575`.
+  - The terminal prints the URL, a one-time 6-digit pairing code (5-minute expiry, one use, locks after 5 wrong tries) and a QR code of the URL from the built-in encoder (no new dependency).
+  - Sessions use a random 256-bit token kept in an HttpOnly, SameSite=Strict cookie on the phone. On the PC only the SHA-256 hash is stored. Sessions expire after 12 hours; **Unpair this phone** revokes the token; `Ctrl+C` stops the server and ends all sessions.
+  - Phone page: dark teal hush design with the mascot, streamed replies in message bubbles, provider and model shown, working `/help`, `/clear`, `/status`, `/provider [name]`, `/model [id]` and `/models [all]`, plus a provider/model settings sheet and an unpair button. No external CDNs, analytics, accounts, email or HTML forms.
+  - The server reads the same config and keychain as the CLI. `/provider` and `/model` changes on the phone save to the same config.
+- `keyhush --help` lists `keyhush serve` and its options.
+- Tests for pairing code expiry, one-time use and lockout; session token expiry and revocation; unpaired chat and command refusal; provider/model commands; key-free server responses and logs; and the built-in QR encoder (checked with an external decoder during development).
+
+### Security
+
+- The phone API never returns API keys, in any form, including masked keys. `/status` and `/provider` on the phone show only whether a key is saved on the PC. Provider errors are redacted and any masked key is replaced with `[hidden]` before it reaches the browser.
+- Server logs never include keys, tokens, pairing codes or chat text. Unexpected server errors log only a short generic line.
+- Security headers on responses: strict Content-Security-Policy (`default-src 'self'`, no inline scripts or styles, `frame-ancestors 'none'`, `form-action 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a restrictive Permissions-Policy. No CORS headers are sent; cross-origin POSTs are refused; API POSTs require `application/json`; request bodies and chat messages have size limits.
+- Plain HTTP warning for `--lan`, plus clear notes in the terminal, README and SECURITY.md: traffic is not encrypted on Wi-Fi; use a trusted Wi-Fi or Tailscale outside home; never expose the port to the internet.
+- Keys stay in the OS keychain or the owner-only fallback file on the PC. Still one runtime dependency, `@napi-rs/keyring`.
+
+### Changed
+
+- Version bumped to 0.2.0.
+- `npm run build` copies the phone page assets into `dist/serve/assets` so the package can serve the page.
+
+### Notes
+
+- Still not published to npm by this change. The repository owner must run `npm publish` after logging in.
+- The phone page was checked in a browser at a phone-sized viewport against a local server with a fake key and a mocked provider. It was not exercised on a physical phone or over a real Wi-Fi, LAN or Tailscale network in this repository.
+- `keyhush serve` does not provide TLS. The one-time code allows one phone per server run; restart the server for a new code.
+
 ## [0.1.0] - 2026-12-16
 
 First public release.

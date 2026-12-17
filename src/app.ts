@@ -1,5 +1,6 @@
 import { runChat } from './commands/chat.js';
 import { runInit } from './commands/init.js';
+import { runServeCommand } from './commands/serve.js';
 import { loadConfig, saveConfig, type Config } from './config/config.js';
 import { createKeyStore } from './config/key-store.js';
 import { resolveConfigPaths, type ConfigPaths } from './config/paths.js';
@@ -18,11 +19,19 @@ function helpText(): string {
 Usage
   keyhush                 Start chatting (runs guided setup on first use)
   keyhush chat            Start chatting
+  keyhush serve           Phone chat page through this PC (this PC only by default)
   keyhush init            Guided setup: choose provider, paste a key (hidden), pick a model
   keyhush login           Alias for init
   keyhush logout [name]   Remove a saved API key (default: active provider)
   keyhush --version       Show version
   keyhush --help          Show this help
+
+Serve options
+  keyhush serve --lan          Listen on your local network (off by default)
+  keyhush serve --host <addr>  Bind one address (default 127.0.0.1)
+  keyhush serve --port <n>     Port to listen on (default 7575)
+  LAN mode uses plain HTTP and is not encrypted on Wi-Fi. Use a trusted Wi-Fi or
+  Tailscale outside home. Never expose the port to the internet.
 
 Providers
   openai, anthropic, gemini, groq, openrouter, ollama, custom
@@ -165,6 +174,8 @@ export async function runCli(argv: readonly string[]): Promise<number> {
     switch (command) {
       case 'chat':
         return await runChatCommand();
+      case 'serve':
+        return await runServeCommand(args.slice(1));
       case 'init':
       case 'login':
         return await runInitCommand();

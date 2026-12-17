@@ -15,13 +15,14 @@
 <p align="center">
   <a href="https://ventqe.github.io/keyhush/"><strong>Website →</strong></a> ·
   <a href="#quick-start"><strong>Quick start</strong></a> ·
+  <a href="#use-it-from-your-phone"><strong>Phone</strong></a> ·
   <a href="#free-ways-to-use-it"><strong>Free ways to use it</strong></a> ·
-  <a href="#coming-in-v02"><strong>v0.2 plan</strong></a>
+  <a href="#coming-in-v02"><strong>Roadmap</strong></a>
 </p>
 
-keyhush is a small chat CLI for your terminal. Pick a provider, paste a key once, and chat. Your key goes to your OS keychain. Your messages go only to the provider you choose. There is no keyhush server, no account, no telemetry, no analytics and no proxy.
+keyhush is a small chat CLI for your terminal, with an optional phone page served by your own PC. Pick a provider, paste a key once, and chat. Your key goes to your OS keychain. Your messages go only to the provider you choose. There is no keyhush server, no account, no telemetry, no analytics and no proxy.
 
-> **Release status:** v0.1.0 is on GitHub, not on npm yet. Run it with `npx github:Ventqe/keyhush` (needs Node.js 20.3+ and Git; npm builds it on first run). After the owner publishes to npm, `npx keyhush` and `npm install -g keyhush` will work too.
+> **Release status:** v0.2.0 is on GitHub, not on npm yet. Run it with `npx github:Ventqe/keyhush` (needs Node.js 20.3+ and Git; npm builds it on first run). After the owner publishes to npm, `npx keyhush` and `npm install -g keyhush` will work too.
 
 ## Why keyhush
 
@@ -30,7 +31,8 @@ keyhush is a small chat CLI for your terminal. Pick a provider, paste a key once
 - **Any model you want, not one vendor's menu.** Groq, OpenRouter, Google Gemini, Ollama, OpenAI, Anthropic, or any OpenAI-compatible endpoint.
 - **No telemetry, not even a ping.** No account, no analytics, no crash reporting, no update checks, no ads, no proxy. Requests go straight from your machine to the provider you choose.
 - **One setting to learn.** Choose the provider. `init` fills in the endpoint and a default model where one exists. Switch later with `/provider`; change the model with `/model`.
-- **Chat first, agents later.** v0.1.0 is a small, honest chat CLI. Agent mode, with confirmation before each shell command or file edit, is planned for v0.2.
+- **Use it from your phone, through your own PC.** `keyhush serve` opens a small phone page on your PC. The phone is only a screen and keyboard. The PC holds the keys and talks to the provider. No app store app, no account, no keyhush server.
+- **Chat first, agents later.** v0.2.0 is a small, honest chat tool: a terminal chat plus a phone page on your own PC. Agent mode, with confirmation before each shell command or file edit, is still planned.
 
 ## Quick start
 
@@ -79,10 +81,61 @@ Switched to OpenRouter (model: openrouter/free). History kept.
 you › /model z-ai/glm-5.3:free
 Model set to z-ai/glm-5.3:free (OpenRouter). History kept.
 you › /duo
-# v0.2 preview: two providers, one writes and one checks.
+# later release preview: two providers, one writes and one checks.
 ```
 
-`/duo` is a preview of v0.2. It is not in v0.1.0 yet. Everything above it works in v0.1.0 today. Replies stream as they arrive. The example is shortened, and a real model will answer in its own words.
+`/duo` is still planned. It is not in 0.2.0 yet. Everything above it works in 0.2.0 today. Replies stream as they arrive. The example is shortened, and a real model will answer in its own words.
+
+## Use it from your phone
+
+`keyhush serve` starts a small web page on your PC that you can open from your phone. The phone is only a screen and keyboard. The PC holds your keys, reads the same config and keychain as the CLI, and talks to the provider. There is no app store app, no keyhush server, no account, no sign-up form and no email.
+
+**1. Start it on your PC.**
+
+```bash
+# this PC only (safe default): http://127.0.0.1:7575/
+npx github:Ventqe/keyhush serve
+
+# for your phone on the same Wi-Fi: listen on your local network
+npx github:Ventqe/keyhush serve --lan
+```
+
+Use `--port <number>` if port 7575 is busy. Use `--host <address>` to bind one specific address. `--lan` and `--host` are opt-in: without them, the server listens only on `127.0.0.1`, and no other device can connect.
+
+**2. Open the address and enter the pairing code.**
+
+The terminal prints the address, a one-time 6-digit pairing code, and a QR code of the address. Open the address on your phone (or scan the QR code), then type the code. A short LAN session looks like this:
+
+```text
+$ npx github:Ventqe/keyhush serve --lan
+
+  ! Network mode is ON. Other devices on this network can open this page.
+  ! Traffic is plain HTTP. It is not encrypted on Wi-Fi.
+  ! Use a trusted Wi-Fi, or Tailscale outside home. Never expose this port to the internet.
+
+  Open on your phone or this PC:
+    http://192.168.1.20:7575/
+
+  Pairing code: 482913
+  One use only. Expires in 5 minutes.
+```
+
+- The code is single-use and expires after 5 minutes. After 5 wrong codes, pairing locks until you restart the server. The server prints one code per run, so restart `keyhush serve` for a new code.
+- The session token stays in the phone browser as an `HttpOnly`, `SameSite=Strict` cookie. On the PC, only a SHA-256 hash of the token is stored.
+- Sessions expire after 12 hours. **Unpair this phone** in the page settings ends the session and revokes the token on the PC. `Ctrl+C` on the PC stops the server and ends all sessions.
+
+**3. Chat.**
+
+The phone page uses the same dark teal look and hush mascot as the website. It shows the provider and model, streams replies into message bubbles, and works with the chat commands: `/help`, `/clear`, `/status`, `/provider [name]`, `/model [id]` and `/models [all]`. The settings button opens provider and model controls. Switching provider or model on the phone saves the same config as the CLI, and keeps the conversation history. `/exit` and `/quit` are not needed: tap **Unpair this phone** to end the session.
+
+**Security: read this before you use `--lan`.**
+
+- **Plain LAN traffic is not encrypted on Wi-Fi.** With `--lan`, the page and your chat messages travel over plain HTTP on your local network. Use it only on a Wi-Fi network you trust, such as your home network.
+- **For anything outside home, use Tailscale (or another VPN).** Install Tailscale on the PC and the phone. Keep `keyhush serve --lan` (or use `--host` with your Tailscale address), then open the PC's Tailscale address (usually `100.x.y.z:7575`) on the phone. Tailscale encrypts the traffic between your phone and PC. The page itself still uses HTTP, so the VPN is what protects it.
+- **Never expose the port to the internet.** Do not forward port 7575 on your router, and do not open it in your firewall to the public internet. keyhush has no TLS and no login beyond the pairing code and session cookie.
+- **Keys never go to the browser, in any form, not even masked.** The page never receives an API key. `/status` on the phone shows only whether a key is saved on the PC. Server logs do not contain keys, tokens, pairing codes or chat text. Errors are redacted before they reach the phone.
+- **Only the PC talks to the provider.** The phone talks only to the PC. The page loads no external scripts, fonts, CDNs or analytics, and has no HTML forms.
+- **One pairing at a time.** A server run accepts one pairing code, which can be used once. To pair another phone, stop the server and start it again.
 
 ## Free ways to use it
 
@@ -123,18 +176,21 @@ From the shell:
 | Command | What it does |
 | --- | --- |
 | `keyhush`, `keyhush chat` | Start chatting. In a terminal with no config, setup starts first |
+| `keyhush serve [--lan] [--port N] [--host ADDR]` | Start the phone chat page on this PC. This PC only by default. See [Use it from your phone](#use-it-from-your-phone) |
 | `keyhush init`, `keyhush login` | Guided setup: provider, hidden key input, model |
 | `keyhush logout [provider]`, `keyhush forget [provider]` | Remove a saved key from the OS keychain and the fallback file. Default is the active provider. It does not unset environment variables; it names any variable that is still set |
 | `keyhush --version`, `keyhush -v`, `keyhush version` | Print the version |
 | `keyhush --help`, `keyhush -h`, `keyhush help` | Print help |
 
-v0.1.0 has no other slash commands. `/duo`, `/agent` and the rest are planned for v0.2.
+These are the only slash commands in 0.2.0. `/duo`, `/agent` and the rest are still planned; see the roadmap below.
 
-## Coming in v0.2
+<a name="coming-in-v02" id="coming-in-v02"></a>
 
-These are planned. They are not in v0.1.0 yet. No dates are promised.
+## Coming in later releases
 
-| Planned for v0.2 | What it will do |
+These are planned. They are not in 0.2.0 yet. No dates are promised.
+
+| Planned | What it will do |
 | --- | --- |
 | `/agent` | Agent mode. Asks for confirmation before each shell command or file edit |
 | `/undo` | Undo the last change |
@@ -151,7 +207,7 @@ These are planned. They are not in v0.1.0 yet. No dates are promised.
 | `/resume` | Resume an earlier session |
 | `/theme` | Change the terminal theme |
 | `/export` | Export a conversation |
-| More providers | DeepSeek, Mistral, xAI, Together, Cerebras, LM Studio, llama.cpp, and custom-endpoint presets. (A custom endpoint already works in v0.1.0) |
+| More providers | DeepSeek, Mistral, xAI, Together, Cerebras, LM Studio, llama.cpp, and custom-endpoint presets. (A custom endpoint already works in 0.2.0) |
 | First-run scan | Look for existing local tools and keys on your machine. Keys are shown masked. Nothing is uploaded |
 
 ## Install
@@ -159,7 +215,7 @@ These are planned. They are not in v0.1.0 yet. No dates are promised.
 Requires Node.js 20.3 or newer. Works on Windows, macOS and Linux.
 
 ```bash
-# run without installing (v0.1.0 is on GitHub, not npm yet)
+# run without installing (v0.2.0 is on GitHub, not npm yet)
 npx github:Ventqe/keyhush init
 
 # after npm publish
@@ -205,12 +261,13 @@ Choose **Custom endpoint** in `keyhush init` and enter a base URL such as `https
 
 ## Privacy: what leaves your machine
 
-**There is no keyhush server.** keyhush has no account system, no telemetry, no analytics, no crash reporting, no update checks, no ads, and no proxy configuration. Requests go directly from your machine to the endpoint of the provider you selected.
+**There is no keyhush server.** keyhush has no account system, no telemetry, no analytics, no crash reporting, no update checks, no ads, and no proxy configuration. Requests go directly from your machine to the endpoint of the provider you selected. With `keyhush serve`, your phone talks only to your PC over your local network or a VPN; the PC still makes the same direct provider requests.
 
 The pitch says "nothing leaves your machine" because there is no keyhush server and no telemetry. Your chat messages do go to the provider you choose. This section lists exactly what is sent.
 
 | Action | Destination | What is sent |
 | --- | --- | --- |
+| Chat from the phone page (`keyhush serve`) | Your phone browser to your PC over your local network (or Tailscale) | Pairing code (during pairing), chat messages, commands and the session cookie. No API key. The PC then sends the message to the provider as in the next row |
 | Send a chat message | The selected cloud provider's API endpoint | Your provider key in an auth header, the model ID, and the conversation so far |
 | Send a local chat message | `http://localhost:11434` (Ollama) | The model ID and the conversation. No key and no auth header |
 | Send a custom-endpoint chat message | The HTTPS base URL you configured | The model ID, conversation, and the key if you saved one |
@@ -218,15 +275,16 @@ The pitch says "nothing leaves your machine" because there is no keyhush server 
 | Setup with Ollama | `http://localhost:11434/api/version` | A local version check |
 | Setup with custom endpoint | The base URL you typed | `GET <base>/models` (with the key if you saved one) |
 
-- **Conversation history stays in memory** for the session. It is sent to the provider with each message so the model has context. It is not written to disk. keyhush does not write transcripts or log files.
+- **Conversation history stays in memory** for the session, and for each paired phone session. It is sent to the provider with each message so the model has context. It is not written to disk. keyhush does not write transcripts or log files. `keyhush serve` does not log chat text.
 - **Provider handling is up to the provider.** Messages you send are processed under that provider's terms, retention policy and account settings. Gemini's free tier may use content to improve Google products (checked 2026-12-16); paid tiers and other providers differ, so check their docs. Ollama stays on your machine. A custom endpoint is run by whoever you point it at.
 - **Do not paste secrets into chat.** Prompts are sent to the provider and are not redacted. keyhush protects API keys from accidental display; it does not scan your messages for sensitive content.
+- **Phone page.** The phone browser talks only to the PC that runs `keyhush serve`. It never receives an API key, not even a masked one. The session token lives in an HttpOnly, SameSite=Strict cookie on the phone; only its SHA-256 hash is stored on the PC. The page loads no external scripts, fonts, CDNs or analytics and has no HTML forms. With `--lan`, traffic between phone and PC is plain HTTP and is not encrypted on Wi-Fi: use a trusted Wi-Fi or Tailscale, and never expose the port to the internet. See [Use it from your phone](#use-it-from-your-phone).
 - **Redirects are refused.** Every provider request uses `redirect: 'manual'`, and any 3xx response is blocked so a key cannot follow a redirect to another host.
 - **Keys stay with their provider.** The key is sent only to the endpoint of the selected provider: OpenAI keys to OpenAI, Groq keys to Groq, OpenRouter keys to OpenRouter for chat only, and so on. Gemini sends its key in the `x-goog-api-key` header, not in a URL. Ollama never gets an auth header. Custom endpoints get only the key saved for `custom` or `KEYHUSH_CUSTOM_API_KEY`.
 
 ## How keys are stored and protected
 
-Short version: env var first, then your OS keychain, then an owner-only fallback file when no keychain exists. Details below.
+Short version: env var first, then your OS keychain, then an owner-only fallback file when no keychain exists. `keyhush serve` uses the same lookup on the PC and never sends a key to the phone browser. Details below.
 
 ### Lookup order
 
@@ -272,13 +330,15 @@ Environment variables are convenient for CI and temporary sessions. They are vis
 
 Please report security problems privately. Read [SECURITY.md](SECURITY.md) for the reporting steps, design notes, known limits and scope.
 
-## What is verified in v0.1.0
+## What is verified in 0.2.0
 
 - Automated tests cover key masking and redaction, config validation, the repo and symlink guard, key lookup order, keychain-unavailable fallback, keychain-denied behavior, owner-only file modes, custom URL validation, provider request shapes and stream parsing with mocked HTTP, redirect blocking, error sanitization, and the chat loop including `/model`, `/provider`, `/models`, `/status`, `/clear`, `/exit` and `Ctrl+C` during streaming.
+- v0.2.0 tests cover `keyhush serve` with fake keys and a mocked provider: option parsing and the `--lan` warning text, pairing code expiry, one-time use and lockout, session token expiry, unpair revocation and shutdown, unpaired chat and command refusal, `/provider`, `/model`, `/models`, `/status`, `/clear`, per-session history, streaming, and that no key or masked key appears in server responses or logs. The built-in QR encoder was checked with an external decoder during development.
 - A manual pseudo-terminal smoke test ran the built CLI against a local mock OpenAI-compatible server. It checked hidden key input, the fallback file (`0600` file and `0700` folder on Linux), streamed replies, multi-turn history, `/models`, `/status`, `/model`, `/clear`, `/exit`, piped mode, and that the fake key never appeared in output.
-- The GitHub install path was run from a clean folder: `npx github:Ventqe/keyhush --version` printed `keyhush 0.1.0`.
-- CI passes on Node 20, 22 and 24.
-- Not exercised live in this repository: real API calls to OpenAI, Anthropic, Gemini, Groq or OpenRouter; a real OS keychain on macOS, Windows or a Linux desktop; Windows ACLs; and a live Ollama server. Those paths follow official docs and are covered by tests with fakes. Please report anything that does not match the real service.
+- The phone page was checked in a browser at a phone-sized viewport against a local `keyhush serve` with a fake key and a mocked provider: pairing, streamed replies, provider and model controls, `/status` without a key, `/clear`, the settings sheet and unpair.
+- A packed tarball (`npm pack`) installed in a clean folder printed `keyhush 0.2.0` and served the phone page.
+- CI runs the checks on Node 20, 22 and 24.
+- Not exercised live in this repository: real API calls to OpenAI, Anthropic, Gemini, Groq or OpenRouter; a real OS keychain on macOS, Windows or a Linux desktop; Windows ACLs; a live Ollama server; a physical phone on a real Wi-Fi, LAN or Tailscale network; and OS firewalls. Those paths follow official docs or the setup notes and are covered by tests with fakes where possible. Please report anything that does not match the real service.
 
 ## Development
 
@@ -296,7 +356,7 @@ Useful scripts:
 | --- | --- |
 | `npm test` | Run the test suite with the Node test runner and `tsx` |
 | `npm run typecheck` | Strict TypeScript check for source and tests |
-| `npm run build` | Compile `src/` to `dist/` |
+| `npm run build` | Compile `src/` to `dist/` and copy the phone page assets into `dist/serve/assets` |
 | `npm run scan:secrets` | Scan the working tree for secrets |
 | `npm run scan:secrets -- --revs main..HEAD` | Scan commits added on your branch |
 | `npm run hooks:install` | Set this clone's `core.hooksPath` to `.githooks` so the pre-push hook runs |
@@ -306,11 +366,12 @@ Source layout:
 
 ```text
 src/cli.ts               entry point and crash handlers
-src/app.ts               command routing (chat, init, logout, help, version)
-src/commands/            chat session and guided setup wizard
+src/app.ts               command routing (chat, serve, init, logout, help, version)
+src/commands/            chat session, guided setup wizard, serve command
 src/config/              config, paths and repo guard, key store and keychain backend
 src/providers/           provider catalog, HTTP/SSE/NDJSON handling, provider adapters
 src/security/            masking, Secret wrapper, redaction
+src/serve/               phone web server, pairing and sessions, built-in QR, page assets
 src/ui/                  terminal prompts, line input, colors
 test/                    unit tests with fake keys and mocked HTTP
 scripts/                 test runner, secret scanner, hook installer

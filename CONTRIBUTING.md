@@ -44,6 +44,8 @@ Useful scripts:
 | `src/cli.ts`, `src/app.ts` | Entry point, crash handlers, command routing |
 | `src/commands/init.ts` | Guided setup wizard |
 | `src/commands/chat.ts` | Chat session and slash commands |
+| `src/commands/serve.ts` | `keyhush serve` command, options, startup banner and LAN warning |
+| `src/serve/` | Phone web server, pairing and sessions, built-in QR code, page assets |
 | `src/config/config.ts` | Config shape, validation, per-provider models |
 | `src/config/paths.ts` | OS config folders and the repo/symlink guard |
 | `src/config/safe-fs.ts` | Owner-only atomic file writes and permission checks |
