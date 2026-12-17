@@ -207,7 +207,7 @@ test('Groq uses its own endpoint and auth header for chat and model lists', asyn
   const { fetchImpl, calls } = mockFetch((url) => {
     if (url.endsWith('/models')) {
       return jsonResponse({
-        data: [{ id: 'openai/gpt-oss-20b' }, { id: 'openai/gpt-oss-120b' }, { id: 'openai/gpt-oss-120b' }],
+        data: [{ id: 'openai/gpt-oss-20b' }, { id: 'openai/gpt-oss-120b' }, { id: 'openai/gpt-oss-20b' }],
       });
     }
     return sseResponse(['data: {"choices":[{"delta":{"content":"fast"}}]}\n\ndata: [DONE]\n\n']);
@@ -671,7 +671,7 @@ test('custom OpenAI-compatible endpoints accept images without stream_options', 
 });
 
 test('Anthropic sends image blocks and reports message usage', async () => {
-  const raw = 'sk-ant-api03-' + 'F4g5H6i7J8k9L0m1N2O3p4Q5r6S7T8u9' + '-mnop';
+  const raw = 'sk-ant-api03-' + 'F4g5H6i7J8k9L0m1N2o3P4q5R6s7T8u9' + '-mnop';
   const key = new Secret(raw);
   const { fetchImpl, calls } = mockFetch(() =>
     sseResponse([
