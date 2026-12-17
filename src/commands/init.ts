@@ -1,4 +1,5 @@
-import { createDefaultConfig, saveConfig, withProvider, type Config } from '../config/config.js';
+import { createDefaultConfig, saveConfig, withKeyScanShown, withProvider, type Config } from '../config/config.js';
+import { formatKeyScan, scanSavedKeys, shouldSkipKeyScan } from '../config/key-scan.js';
 import { normalizeApiKey, type KeyStore, type ResolvedKey, type SaveKeyResult } from '../config/key-store.js';
 import type { ConfigPaths } from '../config/paths.js';
 import { describeError, formatErrorText } from '../errors.js';
@@ -16,6 +17,8 @@ export interface InitDeps {
   style: Style;
   env?: NodeJS.ProcessEnv;
   checkOllama?: () => Promise<OllamaStatus>;
+  /** Skip the saved-key scan for this run (--skip-scan or KEYHUSH_SKIP_KEY_SCAN). */
+  skipKeyScan?: boolean;
 }
 
 const NON_CHAT_GROQ = /(?:whisper|orpheus|tts|prompt-guard)/i;
@@ -100,6 +103,15 @@ async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
   say(style.dim('A key is saved in your OS keychain when available. It is never written into this project.'));
   say();
 
+  // ---------- First-run masked key scan ----------
+  if (!shouldSkipKeyScan(deps.env ?? process.env, deps.skipKeyScan)) {
+    say(style.dim('Checking for saved API keys ...'));
+    const scan = await scanSavedKeys(deps.keys);
+    for (const line of formatKeyScan(scan, style)) say(line);
+    say(style.dim('Skip this check with `keyhush init --skip-scan`.'));
+    say();
+  }
+
   const providerChoices: Choice<ProviderId>[] = PROVIDER_IDS.map((id) => ({
     label: PROVIDERS[id].label,
     value: id,
@@ -109,47 +121,64 @@ async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
   const provider = await choose('Choose a provider:', providerChoices, currentIndex);
   say();
 
-  // ---------- Ollama: local, no key ----------
-  if (provider === 'ollama') {
-    say(style.dim(`Checking Ollama at ${OLLAMA_BASE_URL} ...`));
-    let status: OllamaStatus;
-    try {
-      status = deps.checkOllama ? await deps.checkOllama() : { running: false };
-    } catch {
-      status = { running: false };
+  // ---------- Local providers: no key ----------
+  if (provider === 'ollama' || provider === 'lmstudio' || provider === 'llamacpp') {
+    const meta = PROVIDERS[provider];
+    const baseUrl = meta.baseUrl ?? '';
+    const isOllama = provider === 'ollama';
+
+    if (isOllama) {
+      say(style.dim(`Checking Ollama at ${OLLAMA_BASE_URL} ...`));
+      let status: OllamaStatus;
+      try {
+        status = deps.checkOllama ? await deps.checkOllama() : { running: false };
+      } catch {
+        status = { running: false };
+      }
+      if (!status.running) {
+        say(style.red(`Ollama is not running at ${OLLAMA_BASE_URL}.`));
+        say('Install it from https://ollama.com/download if needed, then start it with `ollama serve`.');
+        say('Run `keyhush init` again after Ollama is running.');
+        return false;
+      }
+      say(style.green(`Ollama is running${status.version ? ` (version ${status.version})` : ''}.`));
+    } else {
+      say(style.dim(`Checking ${meta.label} at ${baseUrl} ...`));
     }
-    if (!status.running) {
-      say(style.red(`Ollama is not running at ${OLLAMA_BASE_URL}.`));
-      say('Install it from https://ollama.com/download if needed, then start it with `ollama serve`.');
-      say('Run `keyhush init` again after Ollama is running.');
-      return false;
-    }
-    say(style.green(`Ollama is running${status.version ? ` (version ${status.version})` : ''}.`));
 
     let models: ModelInfo[];
     try {
-      models = await deps.providers.ollama.listModels();
+      models = await deps.providers[provider].listModels();
     } catch (error) {
       const info = describeError(error);
       say(`${style.red('error:')} ${formatErrorText(info)}`);
       return false;
     }
     if (models.length === 0) {
-      say('Ollama is running, but it has no models installed.');
-      say('Add one first, for example: ollama pull gemma4');
-      say('Then run `keyhush init` again.');
+      if (isOllama) {
+        say('Ollama is running, but it has no models installed.');
+        say('Add one first, for example: ollama pull gemma4');
+        say('Then run `keyhush init` again.');
+      } else if (provider === 'lmstudio') {
+        say('LM Studio is running, but it has no models loaded.');
+        say('Load a model in LM Studio (Developer tab), then run `keyhush init` again.');
+      } else {
+        say('llama.cpp is running, but it did not list a model.');
+        say('Start llama-server with a model, then run `keyhush init` again.');
+      }
       return false;
     }
 
     const choices: Choice<string>[] = models.map((model) => ({ label: model.id, value: model.id }));
-    const previousIndex = Math.max(0, models.findIndex((model) => model.id === existing.models.ollama));
-    const chosen = await choose('Choose a local model:', choices, previousIndex);
-    const next = withProvider(existing, 'ollama', chosen);
-    await saveConfig(deps.paths, next);
+    const previousIndex = Math.max(0, models.findIndex((model) => model.id === existing.models[provider]));
+    const question = isOllama ? 'Choose a local model:' : `Choose a model from ${meta.label}:`;
+    const chosen = await choose(question, choices, previousIndex);
+    const next = withProvider(existing, provider, chosen);
+    await saveConfig(deps.paths, withKeyScanShown(next, true));
 
     say();
     say(style.green('Setup complete.'));
-    say(`  provider  ${PROVIDERS.ollama.label}`);
+    say(`  provider  ${meta.label}`);
     say(`  model     ${chosen}`);
     say('  key       no key needed');
     say();
@@ -215,7 +244,7 @@ async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
       model = await askModelText(existing.models.custom ?? '');
     }
 
-    const next: Config = { ...withProvider(existing, 'custom', model), customBaseUrl: baseUrl };
+    const next: Config = withKeyScanShown({ ...withProvider(existing, 'custom', model), customBaseUrl: baseUrl }, true);
     await saveConfig(deps.paths, next);
 
     say();
@@ -310,12 +339,33 @@ async function initFlow(deps: InitDeps, prompter: Prompter): Promise<boolean> {
       if (info.hint) say(style.dim(`  ${info.hint}`));
       model = await askModelText(preferred);
     }
+  } else if (
+    provider === 'deepseek' ||
+    provider === 'mistral' ||
+    provider === 'xai' ||
+    provider === 'together' ||
+    provider === 'cerebras'
+  ) {
+    try {
+      const listed = await deps.providers[provider].listModels({ apiKey: effective.secret });
+      if (listed.length > 0) {
+        say(style.dim(`Found ${listed.length} model${listed.length === 1 ? '' : 's'} at ${meta.label}.`));
+        model = await askModelChoice(listed, preferred, `Choose a ${meta.label} model:`);
+      } else {
+        model = await askModelText(preferred);
+      }
+    } catch (error) {
+      const info = describeError(error);
+      say(style.yellow(`Saved the key, but ${meta.label} did not return a model list:`) + ` ${style.dim(info.message)}`);
+      if (info.hint) say(style.dim(`  ${info.hint}`));
+      model = await askModelText(preferred);
+    }
   } else {
     model = await askModelText(preferred);
   }
 
   const next = withProvider(existing, provider, model);
-  await saveConfig(deps.paths, next);
+  await saveConfig(deps.paths, withKeyScanShown(next, true));
 
   say();
   say(style.green('Setup complete.'));

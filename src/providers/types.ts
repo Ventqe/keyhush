@@ -1,6 +1,20 @@
 import type { Secret } from '../security/secrets.js';
 
-export type ProviderId = 'openai' | 'anthropic' | 'gemini' | 'groq' | 'openrouter' | 'ollama' | 'custom';
+export type ProviderId =
+  | 'openai'
+  | 'anthropic'
+  | 'gemini'
+  | 'groq'
+  | 'openrouter'
+  | 'deepseek'
+  | 'mistral'
+  | 'xai'
+  | 'together'
+  | 'cerebras'
+  | 'ollama'
+  | 'lmstudio'
+  | 'llamacpp'
+  | 'custom';
 
 export interface ImagePart {
   /** File name, shown in the terminal only. */
@@ -29,6 +43,8 @@ export interface ModelInfo {
   label?: string;
   free?: boolean;
   note?: string;
+  /** Other IDs that the provider accepts for this same model, when listed. */
+  aliases?: readonly string[];
 }
 
 export interface ProviderAuth {

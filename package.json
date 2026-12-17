@@ -1,6 +1,6 @@
 {
   "name": "keyhush",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Private, bring-your-own-key AI chat for your terminal. Keys stay in your OS keychain.",
   "type": "module",
   "bin": {
@@ -42,7 +42,15 @@
     "gemini",
     "groq",
     "openrouter",
+    "deepseek",
+    "mistral",
+    "xai",
+    "grok",
+    "together",
+    "cerebras",
     "ollama",
+    "lmstudio",
+    "llama.cpp",
     "privacy",
     "security",
     "keychain"

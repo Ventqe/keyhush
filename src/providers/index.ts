@@ -3,10 +3,17 @@ import { createAnthropicProvider } from './anthropic.js';
 import { createGeminiProvider } from './gemini.js';
 import { createOllamaProvider } from './ollama.js';
 import {
+  createCerebrasProvider,
   createCustomProvider,
+  createDeepSeekProvider,
   createGroqProvider,
+  createLlamaCppProvider,
+  createLmStudioProvider,
+  createMistralProvider,
   createOpenAiProvider,
   createOpenRouterProvider,
+  createTogetherProvider,
+  createXaiProvider,
 } from './openai-compatible.js';
 
 export type { Providers } from './types.js';
@@ -19,7 +26,14 @@ export function createProviders(fetchImpl: typeof fetch = (input, init) => fetch
     gemini: createGeminiProvider(fetchImpl),
     groq: createGroqProvider(fetchImpl),
     openrouter: createOpenRouterProvider(fetchImpl),
+    deepseek: createDeepSeekProvider(fetchImpl),
+    mistral: createMistralProvider(fetchImpl),
+    xai: createXaiProvider(fetchImpl),
+    together: createTogetherProvider(fetchImpl),
+    cerebras: createCerebrasProvider(fetchImpl),
     ollama: createOllamaProvider(fetchImpl),
+    lmstudio: createLmStudioProvider(fetchImpl),
+    llamacpp: createLlamaCppProvider(fetchImpl),
     custom: createCustomProvider(fetchImpl),
   };
 }

@@ -9,6 +9,19 @@ interface CompatConfig {
   id: ProviderId;
   label: string;
   baseUrl: string;
+  /** Send stream_options.include_usage. Off for gateways that may reject it. */
+  includeStreamOptions: boolean;
+  /** True for local servers such as LM Studio and llama.cpp (no key, local hints). */
+  local?: boolean;
+}
+
+interface CompatParseOptions {
+  /** Accept a bare JSON array of model objects as well as { data: [] }. */
+  allowArray?: boolean;
+  /** Drop obvious non-chat models such as embeddings, image, audio and video. */
+  filterNonChat?: boolean;
+  /** Keep providers' aliases so model checks accept a hot alias. */
+  keepAliases?: boolean;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -24,6 +37,40 @@ function requireKey(id: ProviderId, label: string, apiKey: Secret | undefined): 
     });
   }
   return apiKey;
+}
+
+function localNotRunningError(config: CompatConfig, baseUrl: string): ProviderError {
+  if (config.id === 'llamacpp') {
+    return new ProviderError(`llama.cpp is not running at ${baseUrl}.`, {
+      kind: 'not_running',
+      hint:
+        'Start llama-server with `--port 8080`, or use Custom endpoint with the URL it prints. Recent llama.cpp builds listen on http://localhost:9931/v1 by default.',
+      provider: 'llama.cpp',
+    });
+  }
+  return new ProviderError(`${config.label} is not running at ${baseUrl}.`, {
+    kind: 'not_running',
+    hint: 'Start the LM Studio server: open LM Studio, go to the Developer tab, and start the server at http://localhost:1234/v1.',
+    provider: config.label,
+  });
+}
+
+async function sendCompatFetch(
+  config: CompatConfig,
+  baseUrl: string,
+  fetchImpl: FetchLike,
+  url: string,
+  init: RequestInit,
+  signal?: AbortSignal,
+): Promise<Response> {
+  try {
+    return await sendFetch(fetchImpl, config.label, url, init, signal);
+  } catch (error) {
+    if (config.local && error instanceof ProviderError && (error.kind === 'network' || error.kind === 'timeout')) {
+      throw localNotRunningError(config, baseUrl);
+    }
+    throw error;
+  }
 }
 
 function eventError(data: unknown): string | null {
@@ -76,7 +123,8 @@ function usageFrom(data: unknown): ChatUsage | null {
 
 /**
  * Chat via POST <base>/chat/completions with stream: true.
- * Used by OpenAI, Groq, OpenRouter and custom OpenAI-compatible endpoints.
+ * Used by OpenAI, Groq, OpenRouter, DeepSeek, Mistral, xAI, Together AI,
+ * Cerebras, LM Studio, llama.cpp and custom OpenAI-compatible endpoints.
  */
 export async function openAiCompatibleChat(
   config: CompatConfig,
@@ -85,8 +133,9 @@ export async function openAiCompatibleChat(
   onText: TextHandler,
 ): Promise<void> {
   const { id, label } = config;
-  const apiKey = id === 'custom' ? request.apiKey : requireKey(id, label, request.apiKey);
-  const base = id === 'custom' ? request.baseUrl : config.baseUrl;
+  const needsKey = PROVIDERS[id].requiresKey;
+  const apiKey = config.local ? undefined : needsKey ? requireKey(id, label, request.apiKey) : request.apiKey;
+  const base = id === 'custom' || config.local ? request.baseUrl ?? config.baseUrl : config.baseUrl;
   if (!base) {
     throw new ProviderError('No base URL is configured for the custom endpoint.', {
       kind: 'bad_request',
@@ -106,13 +155,14 @@ export async function openAiCompatibleChat(
     messages: request.messages.map(apiMessage),
     stream: true,
   };
-  // OpenAI, Groq and OpenRouter send token usage in a final chunk when asked.
-  // Custom gateways often reject the field, so they are left unchanged.
-  if (id !== 'custom') body.stream_options = { include_usage: true };
+  // Only providers whose docs confirm stream_options get the field; strict
+  // gateways can reject unknown body fields.
+  if (config.includeStreamOptions && id !== 'custom') body.stream_options = { include_usage: true };
 
-  const response = await sendFetch(
+  const response = await sendCompatFetch(
+    config,
+    base,
     fetchImpl,
-    label,
     url,
     {
       method: 'POST',
@@ -181,16 +231,18 @@ export async function openAiCompatibleChat(
 
 /** GET a JSON document with optional Bearer auth. */
 async function fetchModelsJson(
+  config: CompatConfig,
+  baseUrl: string,
   fetchImpl: FetchLike,
-  label: string,
   url: string,
   apiKey: Secret | undefined,
   signal: AbortSignal | undefined,
 ): Promise<unknown> {
+  const label = config.label;
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (apiKey) headers.Authorization = `Bearer ${apiKey.reveal()}`;
 
-  const response = await sendFetch(fetchImpl, label, url, { method: 'GET', headers }, signal);
+  const response = await sendCompatFetch(config, baseUrl, fetchImpl, url, { method: 'GET', headers }, signal);
   if (!response.ok) await throwHttpError(label, response);
 
   let text: string;
@@ -203,19 +255,42 @@ async function fetchModelsJson(
   return parseJsonResponse(label, text);
 }
 
-/** Parse the { data: [{ id }] } shape used by OpenAI, Groq and custom gateways. */
-export function parseOpenAiStyleModels(json: unknown): ModelInfo[] {
-  if (!isRecord(json) || !Array.isArray(json.data)) {
+const NON_CHAT_MODEL =
+  /(?:^|[/_.-])(?:embed|embedding|embeddings|rerank|reranker|moderation|whisper|tts|transcribe|transcription|speech|audio|image|images|imagine|video|voice|dall-e|flux|sdxl|stable-diffusion|clip|bge)(?:$|[/_.-])/i;
+
+function stringList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const list = value.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0).map((entry) => entry.trim());
+  return list.length > 0 ? list : undefined;
+}
+
+/**
+ * Parse the { data: [{ id }] } shape used by OpenAI, Groq and most
+ * OpenAI-compatible gateways. Optional parsing handles bare arrays (older
+ * Together listings), non-chat filtering, display names and aliases.
+ */
+export function parseOpenAiStyleModels(json: unknown, options: CompatParseOptions = {}): ModelInfo[] {
+  const list = isRecord(json) && Array.isArray(json.data) ? json.data : options.allowArray && Array.isArray(json) ? json : null;
+  if (!list) {
     throw new ProviderError('The endpoint returned a model list in an unexpected format.', { kind: 'stream' });
   }
   const seen = new Set<string>();
   const models: ModelInfo[] = [];
-  for (const entry of json.data) {
+  for (const entry of list) {
     if (!isRecord(entry) || typeof entry.id !== 'string') continue;
     const id = entry.id.trim();
     if (!id || seen.has(id)) continue;
+    if (options.filterNonChat && NON_CHAT_MODEL.test(id)) continue;
+    if (isRecord(entry.capabilities) && entry.capabilities.completion_chat === false) continue;
     seen.add(id);
-    models.push({ id });
+    const model: ModelInfo = { id };
+    const label = typeof entry.name === 'string' ? entry.name.trim() : typeof entry.display_name === 'string' ? entry.display_name.trim() : '';
+    if (label) model.label = label;
+    if (options.keepAliases === true) {
+      const aliases = stringList(entry.aliases);
+      if (aliases) model.aliases = aliases;
+    }
+    models.push(model);
   }
   return models;
 }
@@ -253,59 +328,131 @@ export function parseOpenRouterModels(json: unknown): ModelInfo[] {
 }
 
 export function createOpenAiProvider(fetchImpl: FetchLike): Provider {
-  const config: CompatConfig = { id: 'openai', label: 'OpenAI', baseUrl: PROVIDERS.openai.baseUrl ?? '' };
-  return {
-    id: 'openai',
-    chat: (request, onText) => openAiCompatibleChat(config, fetchImpl, request, onText),
-    listModels: async (request: ModelListRequest = {}) => {
-      const apiKey = requireKey('openai', 'OpenAI', request.apiKey);
-      const json = await fetchModelsJson(fetchImpl, 'OpenAI', joinUrl(config.baseUrl, 'models'), apiKey, request.signal);
-      return parseOpenAiStyleModels(json);
-    },
-  };
+  return makeCompatProvider(fetchImpl, 'openai', { includeStreamOptions: true });
 }
 
 export function createGroqProvider(fetchImpl: FetchLike): Provider {
-  const config: CompatConfig = { id: 'groq', label: 'Groq', baseUrl: PROVIDERS.groq.baseUrl ?? '' };
-  return {
-    id: 'groq',
-    chat: (request, onText) => openAiCompatibleChat(config, fetchImpl, request, onText),
-    listModels: async (request: ModelListRequest = {}) => {
-      const apiKey = requireKey('groq', 'Groq', request.apiKey);
-      const json = await fetchModelsJson(fetchImpl, 'Groq', joinUrl(config.baseUrl, 'models'), apiKey, request.signal);
-      return parseOpenAiStyleModels(json);
-    },
-  };
+  return makeCompatProvider(fetchImpl, 'groq', { includeStreamOptions: true });
+}
+
+export function createDeepSeekProvider(fetchImpl: FetchLike): Provider {
+  // DeepSeek documents stream_options.include_usage on /chat/completions.
+  return makeCompatProvider(fetchImpl, 'deepseek', { includeStreamOptions: true });
+}
+
+export function createMistralProvider(fetchImpl: FetchLike): Provider {
+  // Mistral listings include embeddings and audio models, and aliases.
+  return makeCompatProvider(fetchImpl, 'mistral', {
+    includeStreamOptions: false,
+    parse: { filterNonChat: true, keepAliases: true },
+  });
+}
+
+export function createXaiProvider(fetchImpl: FetchLike): Provider {
+  return makeCompatProvider(fetchImpl, 'xai', {
+    includeStreamOptions: true,
+    parse: { filterNonChat: true, keepAliases: true },
+  });
+}
+
+export function createTogetherProvider(fetchImpl: FetchLike): Provider {
+  return makeCompatProvider(fetchImpl, 'together', {
+    includeStreamOptions: false,
+    parse: { allowArray: true, filterNonChat: true },
+  });
+}
+
+export function createCerebrasProvider(fetchImpl: FetchLike): Provider {
+  return makeCompatProvider(fetchImpl, 'cerebras', {
+    includeStreamOptions: true,
+    parse: { filterNonChat: true },
+  });
+}
+
+export function createLmStudioProvider(fetchImpl: FetchLike): Provider {
+  return makeCompatProvider(fetchImpl, 'lmstudio', {
+    includeStreamOptions: false,
+    local: true,
+    parse: { filterNonChat: true },
+  });
+}
+
+export function createLlamaCppProvider(fetchImpl: FetchLike): Provider {
+  return makeCompatProvider(fetchImpl, 'llamacpp', {
+    includeStreamOptions: false,
+    local: true,
+    parse: { filterNonChat: true },
+  });
 }
 
 export function createOpenRouterProvider(fetchImpl: FetchLike): Provider {
-  const config: CompatConfig = { id: 'openrouter', label: 'OpenRouter', baseUrl: PROVIDERS.openrouter.baseUrl ?? '' };
+  const config: CompatConfig = {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    baseUrl: PROVIDERS.openrouter.baseUrl ?? '',
+    includeStreamOptions: true,
+  };
   return {
     id: 'openrouter',
     chat: (request, onText) => openAiCompatibleChat(config, fetchImpl, request, onText),
     listModels: async (request: ModelListRequest = {}) => {
       // The catalog is public. Do not send the key here; it is only needed for chat.
       const url = `${config.baseUrl}/models?endpoints=/api/v1/chat/completions`;
-      const json = await fetchModelsJson(fetchImpl, 'OpenRouter', url, undefined, request.signal);
+      const json = await fetchModelsJson(config, config.baseUrl, fetchImpl, url, undefined, request.signal);
       return parseOpenRouterModels(json);
     },
   };
 }
 
 export function createCustomProvider(fetchImpl: FetchLike): Provider {
-  const config: CompatConfig = { id: 'custom', label: 'Custom endpoint', baseUrl: '' };
+  return makeCompatProvider(fetchImpl, 'custom', { includeStreamOptions: false });
+}
+
+const PROVIDER_MESSAGE_LABELS: Partial<Record<ProviderId, string>> = {
+  xai: 'xAI',
+  lmstudio: 'LM Studio',
+  custom: 'Custom endpoint',
+};
+
+function messageLabel(id: ProviderId): string {
+  return PROVIDER_MESSAGE_LABELS[id] ?? PROVIDERS[id].label;
+}
+
+function makeCompatProvider(
+  fetchImpl: FetchLike,
+  id: ProviderId,
+  options: { includeStreamOptions: boolean; local?: boolean; parse?: CompatParseOptions },
+): Provider {
+  const label = messageLabel(id);
+  const config: CompatConfig = {
+    id,
+    label,
+    baseUrl: PROVIDERS[id].baseUrl ?? '',
+    includeStreamOptions: options.includeStreamOptions,
+    local: options.local,
+  };
+  const parse = options.parse ?? {};
+
+  const keyFor = (apiKey: Secret | undefined): Secret | undefined => {
+    if (config.local) return undefined;
+    if (PROVIDERS[id].requiresKey) return requireKey(id, label, apiKey);
+    return apiKey;
+  };
+
   return {
-    id: 'custom',
+    id,
     chat: (request, onText) => openAiCompatibleChat(config, fetchImpl, request, onText),
     listModels: async (request: ModelListRequest = {}) => {
-      if (!request.baseUrl) {
+      const apiKey = keyFor(request.apiKey);
+      const base = id === 'custom' || config.local ? request.baseUrl ?? config.baseUrl : config.baseUrl;
+      if (!base) {
         throw new ProviderError('No base URL is configured for the custom endpoint.', {
           kind: 'bad_request',
           hint: 'Run `keyhush init` and choose Custom endpoint.',
         });
       }
-      const json = await fetchModelsJson(fetchImpl, 'Custom endpoint', joinUrl(request.baseUrl, 'models'), request.apiKey, request.signal);
-      return parseOpenAiStyleModels(json);
+      const json = await fetchModelsJson(config, base, fetchImpl, joinUrl(base, 'models'), apiKey, request.signal);
+      return parseOpenAiStyleModels(json, parse);
     },
   };
 }

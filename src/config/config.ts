@@ -26,6 +26,8 @@ export interface Config {
   theme?: ThemeName;
   /** Screen reader mode: plain line by line output, no animation. Non-secret. */
   accessible?: boolean;
+  /** True after the first-run masked key scan has been shown. Non-secret. */
+  keyScanShown?: boolean;
   /** Optional per-provider spend caps in the provider's currency. Non-secret. */
   costCaps?: Partial<Record<ProviderId, number>>;
   /** Remembered model choices for /compare, /duo and /swarm. Never stores keys. */
@@ -165,6 +167,13 @@ export function validateConfig(value: unknown): Config {
     config.accessible = value.accessible;
   }
 
+  if (value.keyScanShown !== undefined) {
+    if (typeof value.keyScanShown !== 'boolean') {
+      throw new ConfigError('The config file has an invalid key scan setting.');
+    }
+    config.keyScanShown = value.keyScanShown;
+  }
+
   if (value.costCaps !== undefined) {
     if (!isRecord(value.costCaps)) {
       throw new ConfigError('The config file has an invalid spend cap. Use /cost cap <amount> in chat to set one.');
@@ -267,6 +276,19 @@ export function getAccessible(config: Config): boolean {
 /** Save screen reader mode in the config. */
 export function withAccessible(config: Config, accessible: boolean): Config {
   return { ...config, accessible };
+}
+
+/** Mark the first-run masked key scan as shown (or not shown yet). */
+export function withKeyScanShown(config: Config, shown: boolean): Config {
+  const next: Config = { ...config };
+  if (shown) next.keyScanShown = true;
+  else delete next.keyScanShown;
+  return next;
+}
+
+/** True when the first-run masked key scan has not been shown yet. */
+export function needsKeyScan(config: Config | null): boolean {
+  return config === null || config.keyScanShown !== true;
 }
 
 /** Remember a compare pair as canonical provider:model targets. */

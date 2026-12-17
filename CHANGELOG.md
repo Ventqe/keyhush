@@ -6,6 +6,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-17
+
+### Added
+
+- More providers: DeepSeek, Mistral, xAI (Grok), Together AI, Cerebras, LM Studio and llama.cpp, with streaming chat, model listing where the provider supports it, OS keychain storage for cloud keys, and setup in `keyhush init` and `/provider`. Endpoints, auth headers, default models and prices were checked against official provider documentation on 2026-12-17.
+  - DeepSeek: `https://api.deepseek.com`, default `deepseek-flash` (also `deepseek-v4-pro`), `KEYHUSH_DEEPSEEK_API_KEY` or `DEEPSEEK_API_KEY`, pricing rows for `deepseek-flash` and `deepseek-v4-pro` (peak prices; off-peak is half).
+  - Mistral: `https://api.mistral.ai/v1`, default `mistral-small-latest`, `KEYHUSH_MISTRAL_API_KEY` or `MISTRAL_API_KEY`, lists chat models and skips non-chat models, pricing rows for `mistral-small-latest`, `mistral-large-latest` and `ministral-*-latest`.
+  - xAI (Grok): `https://api.x.ai/v1`, default `grok-4.7`, `KEYHUSH_XAI_API_KEY` or `XAI_API_KEY`, lists chat models with aliases, short-context pricing rows for `grok-4.7`, `grok-4.6`, `grok-4.5` and `grok-4.3`.
+  - Together AI: `https://api.together.ai/v1`, default `MiniMaxAI/MiniMax-M3.1-Flash`, `KEYHUSH_TOGETHER_API_KEY` or `TOGETHER_API_KEY`, lists chat models, pricing rows for common serverless models including the free `Prism-ML/Ternary-Bonsai-27B`.
+  - Cerebras: `https://api.cerebras.ai/v1`, default `qwen-3.8-27b`, `KEYHUSH_CEREBRAS_API_KEY` or `CEREBRAS_API_KEY`, lists chat models, pricing rows for `qwen-3.8-27b` and `gpt-oss-120b`; other models report unknown pricing in `/cost`.
+  - LM Studio (local): OpenAI-compatible at `http://localhost:1234/v1`, no key, picks the model from the running server, never sends an auth header, plain hint when the server is not running.
+  - llama.cpp (local): OpenAI-compatible at `http://localhost:8080/v1` by default, no key, picks the model from the running server, never sends an auth header, plain hint when the server is not running. Recent llama.cpp builds listen on port 9931 by default; start with `--port 8080` or use Custom endpoint with `http://localhost:9931/v1`.
+- First-run masked key scan: on first run and every time in `keyhush init`, keyhush checks saved keys in environment variables, the OS keychain and the owner-only fallback file for key-based providers and prints them masked (for example `sk-...4f2a`) with their source. It never prints a full key, respects screen reader mode and `NO_COLOR`, and can be skipped with `keyhush init --skip-scan`, `keyhush --skip-scan` or `KEYHUSH_SKIP_KEY_SCAN=1`. Chat shows the scan once after upgrade and remembers it as the non-secret `keyScanShown` field in `config.json`.
+- `/doctor` in chat: checks keyhush version, Node.js version (20.3 or newer), config health (valid config, active provider and model, custom base URL when needed) and each configured provider (key present and masked, reachable with a model-list request, chosen model valid including provider aliases). Prints one short pass/fail line per check with a plain-language next step when a check fails.
+- Pricing: `/cost` rows for the new cloud models; local providers (Ollama, LM Studio, llama.cpp) report 0 cost as local; models with no row report unknown pricing instead of guessing.
+- Tests with fake keys and mocked HTTP transports for every new provider (chat requests, auth headers, model-list parsing and filtering, missing-key errors, local not-running errors), key masking in the first-run key scan, `/doctor` checks, and new pricing rows.
+
+### Changed
+
+- Version bumped to 0.6.0.
+- `keyhush init` and `/provider` now pick models from the running server for LM Studio and llama.cpp, like Ollama, and list models for the new cloud providers. The default first-run flow stays simple: choose a provider, paste a hidden key when needed, pick a model, and chat.
+- `config.json` accepts the optional non-secret `keyScanShown` flag. `--help`, Tab completion and error labels cover the new providers and `/doctor`.
+- README provider list, command tables, environment variables, privacy table and test notes updated for v0.6.0. `docs/` website pages and `ROADMAP.md` are unchanged by this release.
+
+### Notes
+
+- v0.6.0 was checked with local tests, mocked HTTP transports, and a terminal smoke test of the built CLI against a local mock OpenAI-compatible server (init with LM Studio, masked key scan, `/doctor` with the server on and off, and a streamed chat reply). Live API calls to the new cloud providers (DeepSeek, Mistral, xAI, Together AI, Cerebras) and live LM Studio and llama.cpp servers were not exercised here. Prices are editable estimates checked on 2026-12-17 and may change. LM Studio and llama.cpp have no fixed default model because it comes from the running server.
+
 ## [0.5.0] - 2026-12-17
 
 ### Added

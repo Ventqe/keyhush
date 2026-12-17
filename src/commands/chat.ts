@@ -26,6 +26,7 @@ import {
   type TokenUsage,
 } from '../cost/cost.js';
 import { lookupPrice, type Currency } from '../cost/pricing.js';
+import { formatDoctorReport, runDoctor } from '../doctor.js';
 import { ProviderError, describeError, formatErrorText, isAbortError, type ErrorInfo } from '../errors.js';
 import {
   formatImageSize,
@@ -48,7 +49,7 @@ import {
   parseSwarmInput,
   type ModelTarget,
 } from '../multimodel.js';
-import { OLLAMA_BASE_URL, PROVIDER_IDS, PROVIDERS, baseUrlForProvider, parseProviderId } from '../providers/catalog.js';
+import { OLLAMA_BASE_URL, PROVIDER_IDS, PROVIDERS, baseUrlForProvider, isLocalProvider, parseProviderId } from '../providers/catalog.js';
 import { checkOllama, type OllamaStatus } from '../providers/ollama.js';
 import type { ChatMessage, ModelInfo, Providers, ProviderId } from '../providers/types.js';
 import { redactText } from '../security/secrets.js';
@@ -125,6 +126,7 @@ const HELP_TEXT = [
   '  /model [id]        Show or set the model for this provider',
   '  /models [all]      List available models (OpenRouter: free models by default)',
   '  /provider [name]   Show or switch provider',
+  '  /doctor            Check keyhush, Node.js, config and your providers, with next steps',
   '  /status            Show provider, model, masked key, endpoint, memory and history size',
   '  /theme [name]      Show or change the colour theme (hush, dark, light, plain, contrast)',
   '  /a11y [on|off]     Turn screen reader mode on or off, and save it',
@@ -151,6 +153,7 @@ const HELP_TEXT_PLAIN = [
   '/model [id] - Show or set the model for this provider',
   '/models [all] - List available models (OpenRouter: free models by default)',
   '/provider [name] - Show or switch provider',
+  '/doctor - Check keyhush, Node.js, config and your providers, with next steps',
   '/status - Show provider, model, masked key, endpoint, memory and history size',
   '/theme [name] - Show or change the colour theme (hush, dark, light, plain, contrast)',
   '/a11y [on|off] - Turn screen reader mode on or off, and save it',
@@ -865,6 +868,9 @@ class ChatSession {
       case 'provider':
         await this.commandProvider(arg);
         return false;
+      case 'doctor':
+        await this.commandDoctor();
+        return false;
       case 'status':
         await this.commandStatus();
         return false;
@@ -983,7 +989,7 @@ class ChatSession {
       return;
     }
 
-    let ollamaModel: string | undefined;
+    let pickedModel: string | undefined;
     if (target === 'ollama') {
       const status = await this.getOllamaStatus();
       if (!status.running) {
@@ -1004,13 +1010,35 @@ class ChatSession {
           return;
         }
         const ids = listed.map((model) => model.id).sort((a, b) => a.localeCompare(b));
-        ollamaModel = ids.includes('gemma4') ? 'gemma4' : ids[0];
-        this.out(`${this.style.dim(`Using local model ${ollamaModel}.`)} \n`);
+        pickedModel = ids.includes('gemma4') ? 'gemma4' : ids[0];
+        this.out(`${this.style.dim(`Using local model ${pickedModel}.`)} \n`);
+      }
+    } else if (target === 'lmstudio' || target === 'llamacpp') {
+      // Check the local server is running, like Ollama. Pick a loaded model on first use.
+      let listed: ModelInfo[];
+      try {
+        listed = await this.providers[target].listModels();
+      } catch (error) {
+        this.printError(error);
+        return;
+      }
+      if (!this.config.models[target]) {
+        if (listed.length === 0) {
+          if (target === 'lmstudio') {
+            this.errorLine('LM Studio is running, but it has no models loaded.', 'Load a model in LM Studio, then try /provider lmstudio again.');
+          } else {
+            this.errorLine('llama.cpp is running, but it did not list a model.', 'Start llama-server with a model, then try /provider llamacpp again.');
+          }
+          return;
+        }
+        const ids = listed.map((model) => model.id).sort((a, b) => a.localeCompare(b));
+        pickedModel = ids[0];
+        this.out(`${this.style.dim(`Using local model ${pickedModel}.`)} \n`);
       }
     }
 
-    const candidate = ollamaModel
-      ? { ...this.config, models: { ...this.config.models, ollama: ollamaModel } }
+    const candidate = pickedModel
+      ? { ...this.config, models: { ...this.config.models, [target]: pickedModel } }
       : this.config;
     const allowed = canSelectProvider(candidate, target);
     if (!allowed.ok) {
@@ -1018,7 +1046,7 @@ class ChatSession {
       return;
     }
 
-    const next = withProvider(this.config, target, ollamaModel);
+    const next = withProvider(this.config, target, pickedModel);
     if (!(await this.persist(next))) return;
 
     const meta = PROVIDERS[target];
@@ -1044,7 +1072,7 @@ class ChatSession {
       const active = id === this.config.provider;
       const model = this.config.models[id] ?? meta.defaultModel ?? '(no model)';
       let keyText: string;
-      if (id === 'ollama') {
+      if (!meta.requiresKey && !meta.keyOptional) {
         keyText = 'no key needed';
       } else {
         try {
@@ -1065,7 +1093,7 @@ class ChatSession {
         continue;
       }
       const marker = active ? this.style.green('*') : ' ';
-      const label = meta.label.padEnd(18);
+      const label = meta.label.padEnd(20);
       this.out(
         `${marker} ${label} ${this.style.dim('model:')} ${model.padEnd(26)} ${this.style.dim('key:')} ${redactText(keyText)}\n`,
       );
@@ -1080,7 +1108,7 @@ class ChatSession {
     const endpoint = baseUrlForProvider(id, this.config.customBaseUrl) ?? '(not set)';
     let keyText: string;
 
-    if (id === 'ollama') {
+    if (!meta.requiresKey && !meta.keyOptional) {
       keyText = 'no key needed';
     } else {
       try {
@@ -2059,6 +2087,22 @@ class ChatSession {
     this.exchanges.push('/swarm');
   }
 
+  private async commandDoctor(): Promise<void> {
+    let report;
+    try {
+      report = await runDoctor({
+        config: this.config,
+        keys: this.keys,
+        providers: this.providers,
+        env: process.env,
+      });
+    } catch (error) {
+      this.printError(error);
+      return;
+    }
+    this.out(formatDoctorReport(report, this.style));
+  }
+
   private async commandModels(arg: string): Promise<void> {
     const showAll = arg.toLowerCase() === 'all';
     const id = this.config.provider;
@@ -2083,11 +2127,14 @@ class ChatSession {
     }
 
     if (this.interactive) {
-      this.out(
-        this.style.dim(
-          id === 'ollama' ? `Checking Ollama at ${OLLAMA_BASE_URL} ...` : `Fetching models from ${meta.label} ...`,
-        ) + '\n',
-      );
+      const endpoint = baseUrlForProvider(id, this.config.customBaseUrl);
+      const checkText =
+        id === 'ollama'
+          ? `Checking Ollama at ${OLLAMA_BASE_URL} ...`
+          : isLocalProvider(id)
+            ? `Checking ${meta.label} at ${endpoint ?? ''} ...`
+            : `Fetching models from ${meta.label} ...`;
+      this.out(this.style.dim(checkText) + '\n');
     }
 
     let models: ModelInfo[];
@@ -2102,6 +2149,12 @@ class ChatSession {
       if (id === 'ollama') {
         this.out('Ollama is running, but it has no models installed.\n');
         this.out('Add one first, for example: ollama pull gemma4\n');
+      } else if (id === 'lmstudio') {
+        this.out('LM Studio is running, but it has no models loaded.\n');
+        this.out('Load a model in LM Studio, then try /models again.\n');
+      } else if (id === 'llamacpp') {
+        this.out('llama.cpp is running, but it did not list a model.\n');
+        this.out('Start llama-server with a model, then try /models again.\n');
       } else if (id === 'openrouter' && !showAll) {
         this.out('OpenRouter did not list any free chat models right now. Use /models all to see every model.\n');
       } else {
@@ -2143,7 +2196,7 @@ class ChatSession {
     }
 
     const sorted = [...models].sort((a, b) => a.id.localeCompare(b.id));
-    const limit = id === 'ollama' ? 100 : 60;
+    const limit = isLocalProvider(id) ? 100 : 60;
     this.out(`${this.style.bold(`${meta.label} models (${sorted.length}):`)}\n`);
     for (const model of sorted.slice(0, limit)) {
       this.out(`  ${model.id}\n`);
