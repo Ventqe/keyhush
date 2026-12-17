@@ -4,107 +4,227 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#04090a">
+  <meta name="theme-color" content="#143c3f">
   <meta name="robots" content="noindex, nofollow">
-  <title>keyhush — phone</title>
-  <link rel="icon" href="/hush.png" type="image/png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="keyhush">
+  <title>keyhush</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-  <main id="pair-view" class="pair-view" hidden>
-    <div class="pair-card">
-      <div class="mascot-frame" aria-hidden="true">
-        <img src="/hush.png" alt="" width="132" height="132">
-      </div>
-      <p class="eyebrow"><span class="dot" aria-hidden="true"></span> keyhush phone</p>
-      <h1>Pair with your PC</h1>
-      <p class="pair-lede">Type the 6-digit code shown in the keyhush terminal on your PC.</p>
-      <label class="sr-only" for="pair-code">Pairing code</label>
-      <input id="pair-code" class="code-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="000000" spellcheck="false" autocapitalize="off" enterkeyhint="go">
-      <button id="pair-btn" class="btn btn-primary btn-block" type="button" disabled>Pair phone</button>
-      <p id="pair-status" class="status-line pair-status" role="status" aria-live="polite"></p>
-      <p class="pair-note">The code works once, expires in 5 minutes, and locks after 5 wrong codes. Your API keys stay on the PC and are never sent to this page.</p>
-    </div>
-  </main>
+  <a class="skip-link" href="#messages">Skip to chat</a>
 
-  <div id="chat-view" class="chat-view" hidden>
-    <header class="topbar">
-      <div class="brand">
-        <img class="brand-mascot" src="/hush.png" alt="" width="34" height="34">
-        <span class="brand-name">keyhush</span>
-      </div>
-      <div class="top-actions">
-        <button id="clear-btn" class="clear-btn" type="button" title="Clear conversation">Clear</button>
-        <button id="settings-btn" class="icon-btn" type="button" aria-label="Provider and model settings">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/>
-            <path d="M4 12h3"/><path d="M11 12h9"/><circle cx="9" cy="12" r="2"/>
-            <path d="M4 17h11"/><path d="M19 17h1"/><circle cx="17" cy="17" r="2"/>
-          </svg>
-        </button>
-      </div>
-    </header>
-
-    <button id="state-bar" class="state-bar" type="button" aria-label="Change provider or model">
-      <span class="state-chip"><span class="state-dot" aria-hidden="true"></span><span id="provider-label">—</span></span>
-      <span class="state-sep" aria-hidden="true">·</span>
-      <span id="model-label" class="state-model">—</span>
-      <span class="state-chevron" aria-hidden="true">›</span>
-    </button>
-
-    <section id="messages" class="messages" role="log" aria-label="Conversation">
-      <div id="empty-state" class="empty-state">
-        <img src="/hush.png" alt="" width="78" height="78">
-        <p class="empty-title">Ask anything.</p>
-        <p class="empty-sub">Your key stays on your PC. Replies stream from the provider you chose.</p>
-        <div class="suggestions">
-          <button class="suggestion" type="button" data-suggest="Explain race conditions like I'm five">Explain race conditions like I'm five</button>
-          <button class="suggestion" type="button" data-suggest="/status">Check setup: /status</button>
+  <main id="app" class="app-shell">
+    <section id="boot-view" class="pair-view boot-view" role="status" aria-live="polite">
+      <div class="pair-card">
+        <div class="mascot-frame" aria-hidden="true">
+          <img src="/hush.png" alt="" width="112" height="112">
         </div>
+        <p class="eyebrow"><span class="dot" aria-hidden="true"></span> keyhush phone</p>
+        <h1>Checking your PC…</h1>
+        <p class="pair-lede">Looking for keyhush on your computer.</p>
       </div>
     </section>
 
-    <div class="composer">
-      <label class="sr-only" for="input">Message</label>
-      <textarea id="input" class="input" rows="1" placeholder="Message keyhush…" autocomplete="off" autocapitalize="sentences" spellcheck="true" enterkeyhint="send"></textarea>
-      <button id="send-btn" class="send-btn" type="button" aria-label="Send message" title="Send message" disabled>
-        <svg id="send-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M12 19V5"/><path d="M5.5 11.5L12 5l6.5 6.5"/>
-        </svg>
-        <svg id="stop-icon" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true" hidden>
-          <rect x="6" y="6" width="12" height="12" rx="2"/>
-        </svg>
+    <section id="offline-view" class="offline-view" aria-labelledby="offline-title" hidden>
+      <div class="offline-card">
+        <div class="mascot-frame mascot-frame-small" aria-hidden="true">
+          <img src="/hush.png" alt="" width="112" height="112">
+        </div>
+        <p class="eyebrow"><span class="dot" aria-hidden="true"></span> keyhush phone</p>
+        <h1 id="offline-title">Can't reach your computer</h1>
+        <p class="offline-lede">Check that <code>keyhush serve</code> is still running on your PC, and that this phone is on the same Wi-Fi.</p>
+        <button id="offline-retry" class="btn btn-primary btn-block" type="button">Try again</button>
+        <p id="offline-status" class="status-line offline-status" role="status" aria-live="polite"></p>
+        <p class="pair-note">Your keys stay on your PC. This app talks only to keyhush on your computer.</p>
+      </div>
+    </section>
+
+    <section id="pair-view" class="pair-view" aria-labelledby="pair-title" hidden>
+      <div class="pair-card">
+        <div class="mascot-frame" aria-hidden="true">
+          <img src="/hush.png" alt="" width="132" height="132">
+        </div>
+        <p class="eyebrow"><span class="dot" aria-hidden="true"></span> keyhush phone</p>
+        <h1 id="pair-title">Pair with your PC</h1>
+        <p class="pair-lede">Type the 6-digit code shown in the keyhush terminal on your PC.</p>
+        <div id="pair-callout" class="pair-callout" role="alert" hidden></div>
+        <label class="sr-only" for="pair-code">Pairing code</label>
+        <input id="pair-code" class="code-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="000000" spellcheck="false" autocapitalize="off" enterkeyhint="go" aria-describedby="pair-status pair-note">
+        <button id="pair-btn" class="btn btn-primary btn-block" type="button" disabled>Pair phone</button>
+        <p id="pair-status" class="status-line pair-status" role="status" aria-live="polite"></p>
+        <p id="pair-note" class="pair-note">The code works once, expires in 5 minutes, and locks after 5 wrong codes. Too many rapid tries are slowed down for your safety. Your API keys stay on the PC and are never sent to this page.</p>
+      </div>
+    </section>
+
+    <div id="chat-view" class="chat-view" hidden>
+      <header class="topbar">
+        <div class="brand">
+          <img class="brand-mascot" src="/hush.png" alt="" width="38" height="38">
+          <span class="brand-name">keyhush</span>
+        </div>
+        <div class="top-actions">
+          <button id="new-chat-btn" class="icon-btn" type="button" aria-label="New chat" title="New chat">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 5v14"/><path d="M5 12h14"/>
+            </svg>
+          </button>
+          <button id="help-btn" class="icon-btn" type="button" aria-label="Show help" title="Show help">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"/><path d="M9.4 9.2a2.8 2.8 0 1 1 4.7 2c-.8.7-2.1 1.3-2.1 3"/><circle cx="12" cy="17.2" r=".9" fill="currentColor" stroke="none"/>
+            </svg>
+          </button>
+          <button id="settings-btn" class="icon-btn" type="button" aria-label="Provider and model settings" title="Provider and model settings">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/>
+              <path d="M4 12h3"/><path d="M11 12h9"/><circle cx="9" cy="12" r="2"/>
+              <path d="M4 17h11"/><path d="M19 17h1"/><circle cx="17" cy="17" r="2"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <button id="state-bar" class="state-bar" type="button" aria-label="Change provider or model">
+        <span class="state-chip"><span class="state-dot" aria-hidden="true"></span><span id="provider-label">—</span></span>
+        <span class="state-sep" aria-hidden="true">·</span>
+        <span id="model-label" class="state-model">—</span>
+        <span class="state-chevron" aria-hidden="true">›</span>
       </button>
+
+      <section id="messages" class="messages" role="log" aria-label="Conversation" aria-live="off" tabindex="-1">
+        <div id="empty-state" class="empty-state">
+          <img src="/hush.png" alt="" width="92" height="92">
+          <p class="empty-title">Ask anything.</p>
+          <p class="empty-sub">Your key stays on your PC. Replies stream from the provider you chose.</p>
+          <div class="suggestions">
+            <button class="suggestion" type="button" data-suggest="Explain race conditions like I'm five">Explain race conditions like I'm five</button>
+            <button class="suggestion" type="button" data-suggest="/status">Check setup: /status</button>
+          </div>
+        </div>
+      </section>
+
+      <button id="jump-btn" class="jump-btn" type="button" aria-label="Jump to latest message" hidden>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 5v14"/><path d="M6 13l6 6 6-6"/>
+        </svg>
+        <span>Latest</span>
+      </button>
+
+      <div class="composer">
+        <label class="sr-only" for="input">Message</label>
+        <textarea id="input" class="input" rows="1" placeholder="Message keyhush…" autocomplete="off" autocapitalize="sentences" spellcheck="true" enterkeyhint="enter" aria-describedby="input-hint"></textarea>
+        <button id="send-btn" class="send-btn" type="button" aria-label="Send message" title="Send message" disabled>
+          <svg id="send-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 19V5"/><path d="M5.5 11.5L12 5l6.5 6.5"/>
+          </svg>
+          <svg id="stop-icon" viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true" hidden>
+            <rect x="6" y="6" width="12" height="12" rx="2.5"/>
+          </svg>
+        </button>
+      </div>
+      <p id="input-hint" class="sr-only">Press Enter to send and Shift plus Enter for a new line. On a phone, the Return key adds a new line; tap Send to send.</p>
+      <p id="chat-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
     </div>
-    <p id="chat-status" class="sr-only" role="status" aria-live="polite"></p>
-  </div>
+  </main>
+
+  <dialog id="help-dialog" class="sheet" aria-labelledby="help-title">
+    <div class="sheet-inner">
+      <div class="sheet-head">
+        <h2 id="help-title">Phone commands</h2>
+        <button id="help-close" class="icon-btn" type="button" aria-label="Close help" title="Close help">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+            <path d="M6 6l12 12"/><path d="M18 6L6 18"/>
+          </svg>
+        </button>
+      </div>
+      <p class="sheet-note">These commands work in the message box. Tap one to put it in the box, then tap send.</p>
+      <ul class="help-list">
+        <li>
+          <button class="help-command" type="button" data-command="/help">
+            <code>/help</code>
+            <span>Show this help</span>
+          </button>
+        </li>
+        <li>
+          <button class="help-command" type="button" data-command="/status">
+            <code>/status</code>
+            <span>Show the provider, model, history size and whether a key is saved on the PC</span>
+          </button>
+        </li>
+        <li>
+          <button class="help-command" type="button" data-command="/models">
+            <code>/models</code>
+            <span>List models for the current provider. Add <code>all</code> for every OpenRouter model</span>
+          </button>
+        </li>
+        <li>
+          <button class="help-command" type="button" data-command="/model ">
+            <code>/model [id]</code>
+            <span>Show or set the model for the current provider</span>
+          </button>
+        </li>
+        <li>
+          <button class="help-command" type="button" data-command="/provider ">
+            <code>/provider [name]</code>
+            <span>Show or switch the provider</span>
+          </button>
+        </li>
+        <li>
+          <button class="help-command" type="button" data-command="/clear">
+            <code>/clear</code>
+            <span>Clear the conversation and start a new chat</span>
+          </button>
+        </li>
+      </ul>
+      <p class="sheet-note sheet-key-note">Your API key stays on your PC and is never sent to this page. Use the settings button to switch provider or model with simple controls.</p>
+      <p class="sheet-note sheet-foot">/exit and /quit are not needed on the phone. Tap Unpair this phone in settings, or press Ctrl+C on the PC to stop the server.</p>
+    </div>
+  </dialog>
 
   <dialog id="settings-dialog" class="sheet" aria-labelledby="sheet-title">
     <div class="sheet-inner">
       <div class="sheet-head">
         <h2 id="sheet-title">Provider &amp; model</h2>
-        <button id="sheet-close" class="icon-btn" type="button" aria-label="Close settings">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <button id="sheet-close" class="icon-btn" type="button" aria-label="Close settings" title="Close settings">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
             <path d="M6 6l12 12"/><path d="M18 6L6 18"/>
           </svg>
         </button>
       </div>
-      <p class="sheet-note">Changes are saved on your PC and shared with the keyhush CLI. History is kept when you switch.</p>
+      <p class="sheet-note">Changes are saved on your PC and shared with the keyhush CLI. History is kept when you switch. Keys are never shown here.</p>
+
       <div class="field">
         <label for="provider-select">Provider</label>
         <div class="field-row">
           <select id="provider-select"></select>
           <button id="provider-apply" class="btn btn-primary btn-small" type="button">Switch</button>
         </div>
+        <p id="provider-key-note" class="field-note"></p>
       </div>
+
       <div class="field">
-        <label for="model-input">Model</label>
+        <label for="model-select">Available models</label>
+        <select id="model-select" aria-describedby="model-note">
+          <option value="">Pick a model…</option>
+        </select>
+        <p id="model-note" class="field-note" role="status" aria-live="polite"></p>
+      </div>
+
+      <div class="field">
+        <label for="model-input">Model ID</label>
         <div class="field-row">
           <input id="model-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Model ID">
-          <button id="model-apply" class="btn btn-primary btn-small" type="button">Set</button>
+          <button id="model-apply" class="btn btn-primary btn-small" type="button">Set model</button>
         </div>
       </div>
+
       <p id="sheet-status" class="status-line sheet-status" role="status" aria-live="polite"></p>
+
       <div class="sheet-actions">
         <button id="unpair-btn" class="btn btn-ghost btn-small btn-block btn-danger" type="button">Unpair this phone</button>
       </div>
@@ -112,6 +232,14 @@
     </div>
   </dialog>
 
+  <noscript>
+    <div class="noscript-card">
+      <strong>keyhush needs JavaScript.</strong>
+      <p>Turn on JavaScript in your phone browser to pair and chat with keyhush on your PC.</p>
+    </div>
+  </noscript>
+
+  <script src="/markdown.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>

@@ -10,6 +10,11 @@ import { checkOllama, type OllamaStatus } from '../providers/ollama.js';
 import type { ModelInfo, Providers, ProviderId } from '../providers/types.js';
 import { maskKey, redactText, type Secret } from '../security/secrets.js';
 import { PairingManager, type SessionMessage, type SessionRecord } from './pairing.js';
+import {
+  DEFAULT_PAIRING_RATE_LIMIT_MAX,
+  DEFAULT_PAIRING_RATE_LIMIT_WINDOW_MS,
+  SlidingWindowRateLimiter,
+} from './rate-limit.js';
 
 export const DEFAULT_SERVE_PORT = 7575;
 export const SESSION_COOKIE = 'keyhush_session';
@@ -25,6 +30,8 @@ const CONTENT_SECURITY_POLICY = [
   "script-src 'self'",
   "connect-src 'self'",
   "font-src 'self'",
+  "worker-src 'self'",
+  "manifest-src 'self'",
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'none'",
@@ -56,6 +63,10 @@ export interface ServeServerOptions {
   codeTtlMs?: number;
   sessionTtlMs?: number;
   maxAttempts?: number;
+  /** Pairing attempts allowed per client IP in one window. */
+  pairingRateLimitMax?: number;
+  /** Pairing rate-limit window in milliseconds. */
+  pairingRateLimitWindowMs?: number;
   /** Fixed pairing code for tests. */
   code?: string;
   /** Receives short status lines. Never receives keys, tokens or chat text. */
@@ -71,12 +82,68 @@ export interface ServeServerHandle {
   close(): Promise<void>;
 }
 
-interface Assets {
-  html: Buffer;
-  css: Buffer;
-  js: Buffer;
-  png: Buffer;
+interface StaticAsset {
+  body: Buffer;
+  contentType: string;
+  cacheControl: string;
 }
+
+type Assets = Map<string, StaticAsset>;
+
+interface AssetSpec {
+  readonly file: string;
+  readonly paths: readonly string[];
+  readonly contentType: string;
+  readonly cacheControl: string;
+}
+
+const ASSET_SPECS: readonly AssetSpec[] = [
+  {
+    file: 'index.html',
+    paths: ['/', '/index.html'],
+    contentType: 'text/html; charset=utf-8',
+    cacheControl: 'no-cache',
+  },
+  { file: 'app.css', paths: ['/app.css'], contentType: 'text/css; charset=utf-8', cacheControl: 'no-cache' },
+  { file: 'app.js', paths: ['/app.js'], contentType: 'text/javascript; charset=utf-8', cacheControl: 'no-cache' },
+  {
+    file: 'markdown.js',
+    paths: ['/markdown.js'],
+    contentType: 'text/javascript; charset=utf-8',
+    cacheControl: 'no-cache',
+  },
+  { file: 'sw.js', paths: ['/sw.js'], contentType: 'text/javascript; charset=utf-8', cacheControl: 'no-cache' },
+  {
+    file: 'manifest.webmanifest',
+    paths: ['/manifest.webmanifest'],
+    contentType: 'application/manifest+json; charset=utf-8',
+    cacheControl: 'public, max-age=3600',
+  },
+  {
+    file: 'hush.png',
+    paths: ['/hush.png'],
+    contentType: 'image/png',
+    cacheControl: 'public, max-age=86400',
+  },
+  {
+    file: 'icon-192.png',
+    paths: ['/icon-192.png'],
+    contentType: 'image/png',
+    cacheControl: 'public, max-age=86400',
+  },
+  {
+    file: 'icon-512.png',
+    paths: ['/icon-512.png'],
+    contentType: 'image/png',
+    cacheControl: 'public, max-age=86400',
+  },
+  {
+    file: 'apple-touch-icon.png',
+    paths: ['/apple-touch-icon.png'],
+    contentType: 'image/png',
+    cacheControl: 'public, max-age=86400',
+  },
+];
 
 interface PublicState {
   provider: ProviderId;
@@ -103,13 +170,19 @@ class HttpError extends Error {
 async function loadAssets(): Promise<Assets> {
   const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'assets');
   try {
-    const [html, css, js, png] = await Promise.all([
-      readFile(path.join(dir, 'index.html')),
-      readFile(path.join(dir, 'app.css')),
-      readFile(path.join(dir, 'app.js')),
-      readFile(path.join(dir, 'hush.png')),
-    ]);
-    return { html, css, js, png };
+    const loaded = await Promise.all(
+      ASSET_SPECS.map(async (spec) => ({ spec, body: await readFile(path.join(dir, spec.file)) })),
+    );
+    const assets: Assets = new Map();
+    for (const { spec, body } of loaded) {
+      const asset: StaticAsset = {
+        body,
+        contentType: spec.contentType,
+        cacheControl: spec.cacheControl,
+      };
+      for (const assetPath of spec.paths) assets.set(assetPath, asset);
+    }
+    return assets;
   } catch {
     throw new KeyhushError('Could not load the phone page files. The keyhush install may be incomplete.');
   }
@@ -259,6 +332,13 @@ function statePayload(config: Config): PublicState {
   };
 }
 
+/** Client key for pairing rate limits. Only the socket address is used. */
+function clientAddressKey(req: IncomingMessage): string {
+  const raw = req.socket.remoteAddress ?? '';
+  const normalized = raw.startsWith('::ffff:') ? raw.slice('::ffff:'.length) : raw;
+  return normalized || 'unknown';
+}
+
 function historyPayload(session: SessionRecord): Array<Record<string, string>> {
   return session.history.map((message) => ({
     role: message.role,
@@ -288,6 +368,11 @@ export async function startServeServer(options: ServeServerOptions): Promise<Ser
     ...(options.maxAttempts !== undefined ? { maxAttempts: options.maxAttempts } : {}),
     ...(options.code !== undefined ? { code: options.code } : {}),
   });
+  const pairingLimiter = new SlidingWindowRateLimiter({
+    max: options.pairingRateLimitMax ?? DEFAULT_PAIRING_RATE_LIMIT_MAX,
+    windowMs: options.pairingRateLimitWindowMs ?? DEFAULT_PAIRING_RATE_LIMIT_WINDOW_MS,
+    now,
+  });
 
   let config: Config = options.config;
   let saveQueue: Promise<void> = Promise.resolve();
@@ -310,6 +395,140 @@ export async function startServeServer(options: ServeServerOptions): Promise<Ser
     } catch {
       return { running: false };
     }
+  }
+
+  async function hasKeyFor(id: ProviderId): Promise<boolean> {
+    if (id === 'ollama') return false;
+    try {
+      return (await options.keys.get(id)) !== null;
+    } catch {
+      // Never include the error text: it could mention a secret.
+      return false;
+    }
+  }
+
+  async function providersPayload(): Promise<Record<string, unknown>> {
+    const providers: Array<Record<string, unknown>> = [];
+    for (const id of PROVIDER_IDS) {
+      const meta = PROVIDERS[id];
+      const rawModel = config.models[id] ?? meta.defaultModel ?? null;
+      const modelName = rawModel && rawModel.trim() ? rawModel.trim() : null;
+      const hasKey = await hasKeyFor(id);
+      const ready =
+        Boolean(modelName) &&
+        (id !== 'custom' || Boolean(config.customBaseUrl)) &&
+        (!meta.requiresKey || hasKey);
+      providers.push({
+        id,
+        label: meta.label,
+        access: meta.access,
+        model: modelName,
+        requiresKey: meta.requiresKey,
+        keyOptional: meta.keyOptional,
+        hasKey,
+        ready,
+        active: id === config.provider,
+      });
+    }
+    return {
+      provider: config.provider,
+      providerLabel: PROVIDERS[config.provider].label,
+      model: getActiveModel(config),
+      providers,
+    };
+  }
+
+  async function handleModels(res: ServerResponse, url: URL): Promise<void> {
+    const rawProvider = url.searchParams.get('provider');
+    const id = rawProvider ? parseProviderId(rawProvider) : config.provider;
+    if (!id) {
+      sendJson(res, 400, { error: 'Unknown provider.' });
+      return;
+    }
+    const showAll = (() => {
+      const value = (url.searchParams.get('all') ?? '').trim().toLowerCase();
+      return value === '1' || value === 'true';
+    })();
+    const meta = PROVIDERS[id];
+    const baseUrl = id === 'custom' ? config.customBaseUrl : undefined;
+
+    if (id === 'custom' && !baseUrl) {
+      sendJson(res, 400, {
+        error: 'No custom endpoint is configured.',
+        hint: 'Run keyhush init on the PC and choose Custom endpoint.',
+      });
+      return;
+    }
+
+    let keyInfo: ResolvedKey | null = null;
+    try {
+      keyInfo = await options.keys.get(id);
+    } catch (error) {
+      sendJson(res, 400, safeError(error));
+      return;
+    }
+    if (meta.requiresKey && !keyInfo) {
+      sendJson(res, 400, {
+        error: `No API key found for ${meta.label} on your PC.`,
+        hint: 'Run keyhush init on the PC to save one, or switch provider.',
+      });
+      return;
+    }
+
+    let listed: ModelInfo[];
+    try {
+      listed = await options.providers[id].listModels({ apiKey: keyInfo?.secret, baseUrl });
+    } catch (error) {
+      sendJson(res, 502, safeError(error, keyInfo?.secret));
+      return;
+    }
+
+    const secret = keyInfo?.secret;
+    let candidates: ModelInfo[];
+    let limit: number;
+    let note: string | undefined;
+
+    if (id === 'openrouter') {
+      candidates = (showAll ? [...listed] : listed.filter((model) => model.free === true)).sort(
+        (a, b) => Number(b.free === true) - Number(a.free === true) || a.id.localeCompare(b.id),
+      );
+      limit = showAll ? 80 : 40;
+      if (candidates.length === 0) {
+        note = showAll
+          ? 'The provider returned no models.'
+          : 'OpenRouter did not list any free chat models right now. Use /models all to see every model.';
+      }
+    } else {
+      candidates = [...listed].sort((a, b) => a.id.localeCompare(b.id));
+      limit = id === 'ollama' ? 100 : 60;
+      if (candidates.length === 0) {
+        note =
+          id === 'ollama'
+            ? 'Ollama is running, but it has no models installed. Add one first on the PC with ollama pull <model>.'
+            : 'The provider returned no models.';
+      }
+    }
+
+    const total = candidates.length;
+    const models = candidates.slice(0, limit).map((model) => ({
+      id: hideKeyText(model.id, secret),
+      ...(model.label ? { label: hideKeyText(model.label, secret) } : {}),
+      ...(typeof model.free === 'boolean' ? { free: model.free } : {}),
+    }));
+    const rawCurrent = config.models[id] ?? meta.defaultModel ?? null;
+    const current = rawCurrent && rawCurrent.trim() ? rawCurrent.trim() : null;
+
+    sendJson(res, 200, {
+      provider: id,
+      providerLabel: meta.label,
+      active: id === config.provider,
+      current: current ? hideKeyText(current, secret) : null,
+      all: showAll,
+      total,
+      truncated: total > limit,
+      models,
+      ...(note ? { note: hideKeyText(note, secret) } : {}),
+    });
   }
 
   function authSession(req: IncomingMessage): { token: string; session: SessionRecord } | null {
@@ -628,6 +847,24 @@ export async function startServeServer(options: ServeServerOptions): Promise<Ser
   }
 
   async function handlePair(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const limit = pairingLimiter.check(clientAddressKey(req));
+    if (!limit.allowed) {
+      const retryAfterSeconds = limit.retryAfterSeconds ?? 1;
+      req.resume();
+      log('Pairing rate limited.');
+      sendJson(
+        res,
+        429,
+        {
+          ok: false,
+          error: 'Too many pairing attempts. Wait a little and try again.',
+          reason: 'rate_limited',
+          retryAfterSeconds,
+        },
+        { 'Retry-After': String(retryAfterSeconds) },
+      );
+      return;
+    }
     const body = await readJsonBody(req);
     const result = manager.pair(body.code);
     if (!result.ok) {
@@ -805,17 +1042,26 @@ export async function startServeServer(options: ServeServerOptions): Promise<Ser
   function sendUnauthorized(req: IncomingMessage, res: ServerResponse): void {
     const headers: Record<string, string> = {};
     if (readCookie(req, SESSION_COOKIE)) headers['Set-Cookie'] = clearSessionCookie();
-    sendJson(res, 401, { error: 'This phone is not paired. Enter the code shown in the PC terminal.' }, headers);
+    sendJson(
+      res,
+      401,
+      {
+        error: 'This phone is not paired or the session ended. Pair again with the new code shown on the PC.',
+        reason: 'session_expired',
+      },
+      headers,
+    );
   }
 
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const method = (req.method ?? 'GET').toUpperCase();
-    let pathname: string;
+    let url: URL;
     try {
-      pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+      url = new URL(req.url ?? '/', 'http://localhost');
     } catch {
       throw new HttpError(400, 'Bad request.');
     }
+    const pathname = url.pathname;
 
     if (pathname === '/api/session') {
       if (method !== 'GET' && method !== 'HEAD') throw new HttpError(405, 'Method not allowed.');
@@ -824,23 +1070,41 @@ export async function startServeServer(options: ServeServerOptions): Promise<Ser
     }
 
     if (method === 'GET' || method === 'HEAD') {
-      const headOnly = method === 'HEAD';
-      if (pathname === '/' || pathname === '/index.html') {
-        sendBuffer(res, 200, assets.html, 'text/html; charset=utf-8', {}, headOnly);
+      const asset = assets.get(pathname);
+      if (asset) {
+        sendBuffer(
+          res,
+          200,
+          asset.body,
+          asset.contentType,
+          { 'Cache-Control': asset.cacheControl },
+          method === 'HEAD',
+        );
         return;
       }
-      if (pathname === '/app.css') {
-        sendBuffer(res, 200, assets.css, 'text/css; charset=utf-8', {}, headOnly);
+    }
+
+    if (pathname === '/api/providers') {
+      if (method !== 'GET') throw new HttpError(405, 'Method not allowed.');
+      checkOrigin(req);
+      const auth = authSession(req);
+      if (!auth) {
+        sendUnauthorized(req, res);
         return;
       }
-      if (pathname === '/app.js') {
-        sendBuffer(res, 200, assets.js, 'text/javascript; charset=utf-8', {}, headOnly);
+      sendJson(res, 200, await providersPayload());
+      return;
+    }
+    if (pathname === '/api/models') {
+      if (method !== 'GET') throw new HttpError(405, 'Method not allowed.');
+      checkOrigin(req);
+      const auth = authSession(req);
+      if (!auth) {
+        sendUnauthorized(req, res);
         return;
       }
-      if (pathname === '/hush.png') {
-        sendBuffer(res, 200, assets.png, 'image/png', {}, headOnly);
-        return;
-      }
+      await handleModels(res, url);
+      return;
     }
 
     if (pathname === '/api/pair') {
@@ -929,7 +1193,10 @@ export async function startServeServer(options: ServeServerOptions): Promise<Ser
     else socket.destroy();
   });
 
-  const pruneTimer = setInterval(() => manager.pruneExpired(), 60_000);
+  const pruneTimer = setInterval(() => {
+    manager.pruneExpired();
+    pairingLimiter.prune();
+  }, 60_000);
   pruneTimer.unref();
 
   const address = server.address();
@@ -941,6 +1208,7 @@ export async function startServeServer(options: ServeServerOptions): Promise<Ser
     closing = new Promise<void>((resolve) => {
       clearInterval(pruneTimer);
       manager.revokeAll();
+      pairingLimiter.prune();
       try {
         server.close(() => resolve());
       } catch {

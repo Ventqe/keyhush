@@ -133,10 +133,16 @@ fork it, change it, or open an issue if something is wrong.
 
 ## Use it from your phone
 
-`keyhush serve` starts a small web page on your PC that you can open from your
-phone. The phone is only a screen and keyboard. The PC holds your keys, reads
-the same config and keychain as the CLI, and talks to the provider. There is no
-app store app, no keyhush server, no account, no sign-up form and no email.
+`keyhush serve` starts a small web app on your PC that you can install on your
+phone home screen. The phone is only a screen and keyboard. The PC holds your
+keys, reads the same config and keychain as the CLI, and talks to the provider.
+There is no app store app, no keyhush server, no account, no sign-up form and
+no email.
+
+The phone app is an installable web app. It adds to your home screen and opens
+full screen, without the browser address bar. It keeps the cartoony hush look
+from the website: dark teal, bright teal, aqua, gold and cream, with the hush
+mascot. Safe-area padding keeps controls clear of notches and home indicators.
 
 **1. Start it on your PC.**
 
@@ -152,11 +158,23 @@ Use `--port <number>` if port 7575 is busy. Use `--host <address>` to bind one
 address. `--lan` and `--host` are opt-in. Without them, the server listens only
 on `127.0.0.1`, and no other device can connect.
 
-**2. Open the address and enter the pairing code.**
+**2. Open the address, install it, and enter the pairing code.**
 
 The terminal prints the address, a one-time 6-digit pairing code and a QR code
-of the address. Open the address on your phone, or scan the QR code, then type
-the code. A short LAN session looks like this:
+of the address. Open the address on your phone, install the app on your home
+screen, then type the code. To install on iPhone:
+
+1. On your PC, run `npx github:Ventqe/keyhush serve --lan`.
+2. Connect your iPhone to the same Wi-Fi network.
+3. In Safari, open the address shown in the terminal, or scan the QR code.
+4. Tap **Share**, then **Add to Home Screen**, then **Add**.
+5. Open the keyhush icon on your home screen and enter the 6-digit code.
+
+On Android, open the address in Chrome. On HTTPS it can offer **Install app**.
+On plain LAN HTTP, use the browser menu **Add to Home screen** to make a
+shortcut. Add to Home Screen on iPhone uses Safari.
+
+A short LAN session looks like this:
 
 ```text
 $ npx github:Ventqe/keyhush serve --lan
@@ -174,22 +192,57 @@ $ npx github:Ventqe/keyhush serve --lan
 
 - The code is single-use and expires after 5 minutes. After 5 wrong codes,
   pairing locks until you restart the server. The server prints one code per run.
+- Pairing attempts are rate limited per client IP: 20 attempts per 5 minutes. A
+  rate-limited request gets HTTP 429 with `Retry-After`. The 5-wrong-code lock
+  still applies.
 - The session token stays in the phone browser as an `HttpOnly`,
   `SameSite=Strict` cookie. On the PC, only a SHA-256 hash of the token is stored.
-- Sessions expire after 12 hours. **Unpair this phone** in the page settings ends
-  the session and revokes the token on the PC. `Ctrl+C` on the PC stops the server
-  and ends all sessions.
+- Sessions expire after 12 hours. After expiry, the page shows a clear
+  **Pair again** path. Because the server prints one code per run, restart
+  `keyhush serve` on the PC for a new code. **Unpair this phone** in the page
+  settings ends the session and revokes the token on the PC. `Ctrl+C` on the PC
+  stops the server and ends all sessions.
 
 **3. Chat.**
 
-The phone page uses the same dark teal look and hush mascot as the website. It
-shows the provider and model, streams replies into message bubbles, and works
-with `/help`, `/clear`, `/status`, `/provider [name]`, `/model [id]` and
-`/models [all]`. The settings button opens provider and model controls. Changes
-on the phone save the same config as the CLI and keep the conversation history.
-`/exit` and `/quit` are not needed: tap **Unpair this phone** to end the session.
-The phone page does not have `/memory`, `/image`, `/cost`, `/theme`, `/compare`,
-`/duo`, `/swarm` or `/undo`; use the terminal for those.
+- Replies stream into message bubbles and render safe markdown: headings,
+  lists, inline code and fenced code blocks. Each code block has a **Copy**
+  button.
+- Tap the send button to send. Tap the stop button to cancel a reply in
+  progress; the partial turn is discarded. **New chat** clears the conversation.
+- The input grows for multi-line messages and stays above the phone keyboard.
+  On a phone, Return adds a new line and the send button sends. On a keyboard,
+  Enter sends and Shift+Enter adds a new line.
+- The state bar shows the current provider and model. Tap it or the settings
+  button to switch provider, pick from available models, or type a model ID.
+  Only the session-authenticated `GET /api/providers` and
+  `GET /api/models?provider=<id>&all=1` endpoints supply this data. They return
+  provider and model metadata and a boolean key status only. They never return
+  an API key or a masked key. Changes on the phone save the same config as the
+  CLI and keep the conversation history.
+- The help button opens a tidy sheet with the phone commands: `/help`,
+  `/clear`, `/status`, `/provider [name]`, `/model [id]` and `/models [all]`.
+  `/exit` and `/quit` are not needed: tap **Unpair this phone** to end the
+  session. The phone page does not have `/memory`, `/image`, `/cost`, `/theme`,
+  `/compare`, `/duo`, `/swarm` or `/undo`; use the terminal for those.
+- Errors appear in plain English. Missing key, model not found, session expired
+  and computer offline each say what to do next.
+
+**Offline and "can't reach your computer".**
+
+If the PC is off, `keyhush serve` is stopped, or the Wi-Fi drops, the phone
+shows a clear **Can't reach your computer** screen with a **Try again** button.
+A service worker caches the app shell (page, styles, scripts, manifest and
+icons) so the app can open offline when the browser allows service workers.
+
+Service workers need a secure context: HTTPS or `localhost`. On a plain HTTP
+LAN address such as `http://192.168.1.20:7575/`, iPhone and Android browsers do
+not enable service workers. On iPhone, the Home Screen icon opens full screen
+when the PC is reachable; on Android over plain HTTP it may open as a browser
+shortcut instead. An open page shows the **Can't reach your computer** screen
+if the PC goes away. A cold offline launch from the home screen needs HTTPS,
+for example an HTTPS reverse proxy or Tailscale Serve. The plain LAN URL stays
+HTTP, as warned below.
 
 **Read this before you use `--lan`.**
 
@@ -201,13 +254,18 @@ The phone page does not have `/memory`, `/image`, `/cost`, `/theme`, `/compare`,
   Tailscale address, then open the PC's Tailscale address (usually
   `100.x.y.z:7575`) on the phone. Tailscale encrypts the traffic between your
   phone and PC. The page itself still uses HTTP, so the VPN is what protects it.
+  For a secure browser context, such as an offline service worker, use Tailscale
+  Serve or another HTTPS endpoint.
 - **Never expose the port to the internet.** Do not forward port 7575 on your
   router, and do not open it in your firewall to the public internet. keyhush has
   no TLS and no login beyond the pairing code and session cookie.
 - **Keys never go to the browser, in any form, not even masked.** The page never
   receives an API key. `/status` on the phone shows only whether a key is saved
-  on the PC. Server logs do not contain keys, tokens, pairing codes or chat text.
-  Errors are redacted before they reach the phone.
+  on the PC. `GET /api/providers` returns a boolean key status, and
+  `GET /api/models` returns model metadata. Neither endpoint returns a key or a
+  masked key. Server logs do not contain keys, tokens, pairing codes or chat
+  text. Errors are redacted before they reach the phone. Static assets are
+  served with the right content types and cache headers.
 - **Only the PC talks to the provider.** The phone talks only to the PC. The
   page loads no external scripts, fonts, CDNs or analytics, and has no HTML forms.
 - **One pairing at a time.** A server run accepts one pairing code, which can be
@@ -835,10 +893,13 @@ What "unavailable" means:
   push and pull request.
 - **The phone page is locked down.** The phone browser never receives an API
   key, not even a masked one. The session token lives in an HttpOnly,
-  SameSite=Strict cookie; only its SHA-256 hash is stored on the PC. The page
-  loads no external scripts, fonts, CDNs or analytics and has no HTML forms.
-  With `--lan`, traffic is plain HTTP and not encrypted on Wi-Fi: use trusted
-  Wi-Fi or Tailscale, and never expose the port to the internet.
+  SameSite=Strict cookie; only its SHA-256 hash is stored on the PC. The
+  one-use pairing code expires after 5 minutes, locks after 5 wrong tries, and
+  pairing attempts are rate limited per client IP (20 per 5 minutes, HTTP 429
+  with `Retry-After`). The page loads no external scripts, fonts, CDNs or
+  analytics and has no HTML forms. With `--lan`, traffic is plain HTTP and not
+  encrypted on Wi-Fi: use trusted Wi-Fi or Tailscale, and never expose the port
+  to the internet.
 - Tests use fake keys built at runtime and mocked HTTP transports. No real
   provider key is stored in this repository.
 
@@ -900,10 +961,22 @@ the reporting steps, design notes, known limits and scope.
   OpenAI-compatible server: hidden key input, the fallback file (`0600` file and
   `0700` folder on Linux), streamed replies, multi-turn history, `/models`,
   `/status`, `/model`, `/clear`, `/exit`, piped mode, and no fake key in output.
-- The phone page was checked in a browser at a phone-sized viewport against a
-  local `keyhush serve` with a fake key and a mocked provider: pairing, streamed
-  replies, provider and model controls, `/status` without a key, `/clear`, the
-  settings sheet and unpair.
+- Phone app tests with fake keys and a mocked provider cover the safe
+  `/api/providers` and `/api/models` endpoints (auth, redaction, and no key or
+  masked key in responses), pairing attempt rate limiting (HTTP 429 with
+  `Retry-After`), the one-use code, 5-minute expiry and 5-wrong-code lock,
+  session expiry, static asset content types and cache headers, and the
+  manifest, icons and service worker assets.
+- The phone app was checked in a Chromium browser at a 390 px phone viewport and
+  at desktop width against a local `keyhush serve` with a mocked provider:
+  pairing, streamed markdown replies, fenced code blocks with Copy, stop, new
+  chat, multi-line input, the help sheet, provider and model controls, `/status`
+  without a key, plain-English missing-key and model-not-found errors, install
+  metadata, and service worker registration. A local DOM harness against the
+  real serve server also checked wrong-code errors, session expiry and Pair
+  again, unpair, and the cannot-reach screen with Try again (a failed retry and
+  recovery). A physical iPhone, a real iOS/Android screen reader and a cold
+  offline launch over plain LAN HTTP were not exercised.
 - The v0.2.0 packed tarball (`npm pack`) installed in a clean folder printed
   `keyhush 0.2.0` and served the phone page. CI runs the checks on Node 20, 22
   and 24.
