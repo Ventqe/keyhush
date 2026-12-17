@@ -12,7 +12,7 @@ export function createMarkdownState(): MarkdownState {
 const FENCE_RE = /^\s{0,3}(`{3,}|~{3,})\s*([^\s`~]*)\s*$/;
 const HEADING_RE = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+[ \t]*)?$/;
 const HR_RE = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
-const QUOTE_RE = /^\s{0,10}>[ \t]?(.*)$/;
+const QUOTE_RE = /^\s{0,3}>[ \t]?(.*)$/;
 const BULLET_RE = /^(\s*)[-*+][ \t]+(.*)$/;
 const ORDERED_RE = /^(\s*)(\d+)[.)][ \t]+(.*)$/;
 
