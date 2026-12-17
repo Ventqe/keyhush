@@ -341,7 +341,6 @@ test('NO_COLOR chat emits no ANSI, no spinner and renders markdown plain; /theme
 
 test('Ctrl+C during an accessible reply stops it, keeps the app running and accepts the next prompt', async () => {
   const input = new InteractiveScriptedInput(['First', '/status', '/exit']);
-  const timer = setTimeout(() => input.interrupt(), 25);
   const result = await run({
     accessible: true,
     input,
@@ -353,10 +352,11 @@ test('Ctrl+C during an accessible reply stops it, keeps the app running and acce
           return;
         }
         request.signal?.addEventListener('abort', () => reject(new RequestAbortedError()), { once: true });
+        // Interrupt only after the stream is live and the abort listener is set.
+        input.interrupt();
       });
     },
   });
-  clearTimeout(timer);
 
   assert.ok(result.out.includes('partial'));
   assert.ok(result.out.includes('Stopped.'));

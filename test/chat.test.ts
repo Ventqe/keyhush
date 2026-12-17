@@ -306,7 +306,6 @@ test('/models for Ollama shows a clear not-running message', async () => {
 
 test('Ctrl+C stops a streaming reply and does not keep the partial turn', async () => {
   const input = new ScriptedInput(['Hello', '/status', '/exit']);
-  const timer = setTimeout(() => input.interrupt(), 15);
 
   const result = await run({
     input,
@@ -319,10 +318,12 @@ test('Ctrl+C stops a streaming reply and does not keep the partial turn', async 
           return;
         }
         request.signal?.addEventListener('abort', () => reject(new RequestAbortedError()), { once: true });
+        // Interrupt only after the stream is live and the abort listener is set,
+        // so slow CI machines cannot fire the interrupt before the request starts.
+        input.interrupt();
       });
     },
   });
-  clearTimeout(timer);
 
   assert.ok(result.out.includes('ai › partial\n'));
   assert.ok(result.out.includes('Stopped.'));
