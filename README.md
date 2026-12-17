@@ -510,7 +510,7 @@ src/security/            masking, Secret wrapper, redaction
 src/serve/               phone web server, pairing and sessions, built-in QR, page assets
 src/ui/                  terminal prompts, line input, colors
 test/                    unit tests with fake keys and mocked HTTP
-scripts/                 test runner, secrets scanner, hook installer
+scripts/                 test runner, secret scanner, hook installer
 assets/                  mascot and README images
 .githooks/pre-push       pre-push secret scan
 ```
