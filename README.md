@@ -7,7 +7,7 @@ not only code. Your keys stay in your OS keychain, with no account and no card.
 It runs on Windows, macOS and Linux, with Node.js 20.3+ and Git.
 
 <p align="center">
-  <img src="assets/hush.jpg" alt="hush, the keyhush mascot: a small teal blob with a glowing keyhole eye, a shush finger and a gold key above its head" width="180">
+  <img src="assets/hush.png" alt="hush, the keyhush mascot: a small teal blob with a glowing keyhole eye, a shush finger and a gold key above its head" width="180">
 </p>
 
 <p align="center">
@@ -204,6 +204,11 @@ Free tiers change. Check the provider's docs before you rely on one. Use
 Simple by default. Start with `keyhush init`, then `keyhush`, and chat. The rest
 is there when you want it.
 
+The terminal has a small welcome banner, a rounded input box, a thinking spinner
+with words like Simmering…, and streamed markdown replies with colour. Pick a
+look with `/theme hush`, `/theme dark`, `/theme light` or `/theme plain`. The
+default is hush teal.
+
 From the shell:
 
 | Command | What it does |
@@ -223,7 +228,8 @@ Inside chat:
 | `/provider [name]` | List providers and their saved state, or switch provider. Conversation history is kept |
 | `/model [id]` | Show the current model, or set one for this provider. The model is remembered per provider |
 | `/models [all]` | List models. OpenRouter shows free models by default; `/models all` shows paid ones too. Ollama lists installed local models |
-| `/status` | Show provider, model, masked key and its source, endpoint, and history size. For Ollama, also show whether it is running |
+| `/status` | Show provider, model, theme, masked key and its source, endpoint, and history size. For Ollama, also show whether it is running |
+| `/theme [name]` | List themes or switch between `hush`, `dark`, `light` and `plain`. Saved in your config |
 | `/clear` | Clear the conversation |
 | `/exit`, `/quit` | Quit |
 
@@ -234,8 +240,8 @@ Inside chat:
 - Piped input works in chat mode: `printf 'Explain rust ownership\n/exit\n' | keyhush`.
   User lines are echoed in piped mode. One-shot pipe mode is planned.
 
-These are the only slash commands in 0.2.0. `/agent`, `/duo` and the rest are
-still planned; see [Coming next](#coming-next).
+These are all the slash commands today, including `/theme`. `/agent`, `/duo`
+and the rest are still planned; see [Coming next](#coming-next).
 
 ## Providers
 
@@ -431,6 +437,9 @@ the reporting steps, design notes, known limits and scope.
   blocking, error sanitization, and the chat loop including `/model`,
   `/provider`, `/models`, `/status`, `/clear`, `/exit` and `Ctrl+C` during
   streaming.
+- Terminal look tests cover the welcome banner, input box fallback and multi-line
+  keys, spinner word selection and stop, markdown rendering and streaming, and
+  theme selection and config validation.
 - v0.2.0 tests cover `keyhush serve` with fake keys and a mocked provider:
   option parsing and the `--lan` warning, pairing code expiry, one-time use and
   lockout, session token expiry, unpair revocation and shutdown, unpaired chat
@@ -468,7 +477,7 @@ Planned, not in 0.2.0 yet. No dates are promised.
   edit), `/undo`, a spend cap, `/cost`, `/doctor`.
 - **Multi-model.** `/compare`, `/duo` (one provider writes, another checks),
   `/swarm` (three or more providers, cost shown first).
-- **Sessions and look.** `/resume`, `/export`, `/theme`.
+- **Sessions and export.** `/resume`, `/export`.
 - **More providers.** DeepSeek, Mistral, xAI, Together, Cerebras, LM Studio,
   llama.cpp, and custom-endpoint presets. A custom OpenAI-compatible URL already
   works in 0.2.0.
