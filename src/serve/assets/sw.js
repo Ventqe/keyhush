@@ -1,12 +1,13 @@
 /* keyhush phone app shell cache. The PC is the only source of chat data. */
 'use strict';
 
-var CACHE = 'keyhush-shell-v2';
+var CACHE = 'keyhush-shell-v3';
 var SHELL = [
   '/',
   '/index.html',
   '/app.css',
   '/app.js',
+  '/keys.js',
   '/markdown.js',
   '/manifest.webmanifest',
   '/hush.png',

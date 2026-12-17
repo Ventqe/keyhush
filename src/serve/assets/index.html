@@ -58,7 +58,7 @@
         <input id="pair-code" class="code-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="000000" spellcheck="false" autocapitalize="off" enterkeyhint="go" aria-describedby="pair-status pair-note">
         <button id="pair-btn" class="btn btn-primary btn-block" type="button" disabled>Pair phone</button>
         <p id="pair-status" class="status-line pair-status" role="status" aria-live="polite"></p>
-        <p id="pair-note" class="pair-note">The code works once, expires in 5 minutes, and locks after 5 wrong codes. Too many rapid tries are slowed down for your safety. Your API keys stay on the PC and are never sent to this page.</p>
+        <p id="pair-note" class="pair-note">The code works once and expires in 5 minutes. Five wrong codes pause pairing for that device for about a minute. The PC prints a fresh code after expiry, lockout or unpair. Too many rapid tries are slowed down for your safety. Your API keys stay on the PC and are never sent to this page.</p>
       </div>
     </section>
 
@@ -182,7 +182,7 @@
         </li>
       </ul>
       <p class="sheet-note sheet-key-note">Your API key stays on your PC and is never sent to this page. Use the settings button to switch provider or model with simple controls.</p>
-      <p class="sheet-note sheet-foot">/exit and /quit are not needed on the phone. Tap Unpair this phone in settings, or press Ctrl+C on the PC to stop the server.</p>
+      <p class="sheet-note sheet-foot">/exit and /quit are not needed on the phone. Tap Unpair in settings to end this session and print a new code on the PC. Press Ctrl+C on the PC to stop the server.</p>
     </div>
   </dialog>
 
@@ -239,6 +239,7 @@
     </div>
   </noscript>
 
+  <script src="/keys.js" defer></script>
   <script src="/markdown.js" defer></script>
   <script src="/app.js" defer></script>
 </body>

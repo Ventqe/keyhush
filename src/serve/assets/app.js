@@ -66,8 +66,8 @@
   var modelsRequestId = 0;
   var modelsLoading = false;
 
-  var EXPIRED_MESSAGE = 'Your session ended. On your PC, restart keyhush serve to get a new code, then pair again.';
-  var UNPAIRED_MESSAGE = 'This phone is unpaired. Restart keyhush serve on the PC to get a new code, then pair again.';
+  var EXPIRED_MESSAGE = 'Your session ended. Check the PC terminal for a new pairing code, then pair again.';
+  var UNPAIRED_MESSAGE = 'This phone is unpaired. Check the PC terminal for a new pairing code, then pair again.';
   var OFFLINE_MESSAGE = 'Could not reach your computer. Check that keyhush serve is still running on the PC and that your phone is on the same Wi-Fi.';
 
   function setStatus(el, text, kind) {
@@ -793,6 +793,9 @@
       }
       return;
     }
+    if (!window.confirm('Clear this chat? This removes the messages from this phone and the PC.')) {
+      return;
+    }
     sendCommand('/clear', { newChat: true });
   }
 
@@ -1116,6 +1119,9 @@
 
   async function unpair() {
     if (commandBusy) return;
+    if (!window.confirm('Unpair this phone? This ends this session. The PC will show a new pairing code.')) {
+      return;
+    }
     var gen = generation;
     commandBusy = true;
     updateControls();
@@ -1352,15 +1358,14 @@
       updateSendState();
     });
     els.input.addEventListener('keydown', function (event) {
-      if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
-      if (coarsePointer) {
-        if (event.metaKey || event.ctrlKey) {
-          event.preventDefault();
-          if (!streaming) submit();
-        }
-        return;
+      var action = 'none';
+      if (window.KeyhushKeys && typeof window.KeyhushKeys.actionForEnter === 'function') {
+        action = window.KeyhushKeys.actionForEnter(coarsePointer, event);
+      } else if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) {
+        if (coarsePointer) action = (event.metaKey || event.ctrlKey) ? 'send' : 'newline';
+        else action = event.shiftKey ? 'newline' : 'send';
       }
-      if (!event.shiftKey) {
+      if (action === 'send') {
         event.preventDefault();
         if (!streaming) submit();
       }

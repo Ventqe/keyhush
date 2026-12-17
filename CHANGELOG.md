@@ -22,7 +22,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Security
 
-- `keyhush serve` keeps the one-use 5-minute pairing code, the lock after 5 wrong tries, SHA-256-only session token storage on the PC, and the `HttpOnly`, `SameSite=Strict` session cookie, and adds pairing rate limiting. `--lan` stays explicit opt-in, keys stay on the PC, and no key or masked key is sent to the browser.
+- `keyhush serve` keeps the one-use 5-minute pairing code, a per-client cooldown after 5 wrong tries, SHA-256-only session token storage on the PC, and the `HttpOnly`, `SameSite=Strict` session cookie, and adds pairing rate limiting. `--lan` stays explicit opt-in, keys stay on the PC, and no key or masked key is sent to the browser.
+
+### Fixed
+
+- `keyhush serve` no longer prints a phone QR code or a scan sentence for the default `127.0.0.1` loopback address. The QR code appears only for a non-loopback URL that a phone can reach (for example with `--lan`), and the README says phone use needs `--lan` or `--host`. The banner now says Unpair ends that phone session and prints a new code, while `Ctrl+C` stops the server.
+- Pairing lockout is now per client with a 60-second cooldown instead of a permanent global lock, so one LAN client cannot lock pairing for everyone. Lockout, code expiry and Unpair rotate and print a fresh pairing code without restarting the server. A lost pairing response can be retried by the same phone for 15 seconds, revoking the earlier token and issuing a fresh one.
+- One phone session can run only one chat or command at a time. The session reserves its busy flag before any await, returns HTTP 409 for a second concurrent chat or command, and releases the lock in `finally`. Unpair also cancels an in-flight chat or command so it cannot stream or save config after logout.
+- Clear (**New chat**) and **Unpair this phone** ask for confirmation. On touch devices Enter adds a new line and the send button sends; the keyboard behavior is now covered by a small unit-tested helper. Expired and unpaired messages point to the fresh code printed on the PC, and the app-shell cache includes `keys.js`.
+- Phone tests cover QR hiding on loopback, per-client pairing cooldown and re-arm after Unpair, expiry and lockout, lost-response retry, 409 on concurrent chat and commands, touch newline behavior, confirmations and banner copy.
 
 ## [0.6.1] - 2026-12-17
 

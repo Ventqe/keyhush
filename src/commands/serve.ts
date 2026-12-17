@@ -8,7 +8,12 @@ import { createProviders, checkOllama } from '../providers/index.js';
 import { PROVIDERS } from '../providers/catalog.js';
 import { redactText } from '../security/secrets.js';
 import { renderQrTerminal } from '../serve/qr.js';
-import { DEFAULT_SERVE_PORT, startServeServer, type ServeServerHandle } from '../serve/server.js';
+import {
+  DEFAULT_SERVE_PORT,
+  startServeServer,
+  type PairingRefreshEvent,
+  type ServeServerHandle,
+} from '../serve/server.js';
 import { createStyle, type Style } from '../ui/style.js';
 import { resolveColumns, wrapOutput } from '../ui/wrap.js';
 import { APP_NAME, VERSION } from '../version.js';
@@ -84,6 +89,36 @@ export function isLoopbackHost(host: string): boolean {
   return value === 'localhost' || value === '127.0.0.1' || value === '::1';
 }
 
+/**
+ * Only show a phone QR when a phone can actually reach the printed URL.
+ * networkMode is kept for call-site clarity, but a loopback URL is never usable
+ * on a phone, even when --lan found no non-loopback address.
+ */
+export function shouldShowServeQr(networkMode: boolean, url: string | undefined): boolean {
+  if (!url) return false;
+  void networkMode;
+  try {
+    return !isLoopbackHost(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Short one-line notice for an expired or locked-out pairing code. */
+export function buildPairingRefreshNotice(
+  event: Pick<PairingRefreshEvent, 'code' | 'codeTtlMs' | 'reason'>,
+): string {
+  const minutes = Math.max(1, Math.round(event.codeTtlMs / 60_000));
+  const unit = minutes === 1 ? 'minute' : 'minutes';
+  const lead =
+    event.reason === 'locked'
+      ? 'Pairing code changed after too many wrong tries.'
+      : event.reason === 'unpaired'
+        ? 'This phone is unpaired.'
+        : 'Pairing code expired.';
+  return `${lead} New pairing code: ${event.code}. It expires in ${minutes} ${unit}. Open the address above on your phone.`;
+}
+
 function formatUrlHost(host: string): string {
   const value = host.trim();
   if (value.includes(':') && !value.startsWith('[')) return `[${value}]`;
@@ -143,6 +178,7 @@ export function buildServeBanner(options: ServeBannerOptions): string {
   const accessible = options.accessible === true || (style as { accessible?: boolean }).accessible === true;
   const minutes = Math.max(1, Math.round(options.codeTtlMs / 60_000));
   const minuteText = `${minutes} minute${minutes === 1 ? '' : 's'}`;
+  const qr = options.qr && shouldShowServeQr(options.networkMode, options.urls[0]) ? options.qr : null;
   if (accessible) {
     // Screen reader layout: one plain sentence per line, no QR, no box drawing, no ANSI.
     const plainLines: string[] = [];
@@ -167,7 +203,9 @@ export function buildServeBanner(options: ServeBannerOptions): string {
     plainLines.push(`Pairing code: ${options.code}`);
     plainLines.push(`One use only. Expires in ${minuteText}.`);
     plainLines.push('');
-    plainLines.push('Tap Unpair on the phone or press Ctrl+C here to end all sessions and stop the server.');
+    plainLines.push(
+      'Tap Unpair on the phone to end that session and print a new code, or press Ctrl+C here to stop the server.',
+    );
     plainLines.push('');
     return `${wrapOutput(plainLines.join('\n'), resolveColumns(options.columns, 80))}\n`;
   }
@@ -195,14 +233,16 @@ export function buildServeBanner(options: ServeBannerOptions): string {
   lines.push('');
   lines.push(`  ${style.dim('Pairing code:')} ${style.bold(style.cyan(options.code))}`);
   lines.push(`  ${style.dim(`One use only. Expires in ${minuteText}.`)}`);
-  if (options.qr) {
+  if (qr) {
     lines.push('');
-    lines.push(options.qr);
+    lines.push(qr);
     lines.push('');
     lines.push(`  ${style.dim('Scan the QR code, or open the address above, on your phone.')}`);
   }
   lines.push('');
-  lines.push(`  ${style.dim('Tap Unpair on the phone or press Ctrl+C here to end all sessions and stop the server.')}`);
+  lines.push(
+    `  ${style.dim('Tap Unpair on the phone to end that session and print a new code, or press Ctrl+C here to stop the server.')}`,
+  );
   lines.push('');
   return `${lines.join('\n')}\n`;
 }
@@ -269,6 +309,10 @@ export async function runServeCommand(
 
   const keys = createKeyStore(paths, { env: process.env });
   const providers = createProviders();
+  const networkMode = !isLoopbackHost(parsed.args.host);
+  let renderBanner:
+    | ((code: string, codeTtlMs: number, providerLabel: string, model: string | null) => string)
+    | null = null;
   let handle: ServeServerHandle;
   try {
     handle = await startServeServer({
@@ -282,6 +326,14 @@ export async function runServeCommand(
       log: (line) => {
         process.stdout.write(`${redactText(line)}\n`);
       },
+      onPairingRefresh: (event) => {
+        if (!renderBanner) return;
+        if (event.reason === 'unpaired') {
+          process.stdout.write(renderBanner(event.code, event.codeTtlMs, event.providerLabel, event.model));
+        } else {
+          process.stdout.write(`${buildPairingRefreshNotice(event)}\n`);
+        }
+      },
     });
   } catch (error) {
     const info = bindErrorInfo(error, parsed.args.host, parsed.args.port);
@@ -290,21 +342,30 @@ export async function runServeCommand(
   }
 
   const urls = serveUrls(parsed.args.host, handle.port);
-  const networkMode = !isLoopbackHost(parsed.args.host);
-  const qr = activeStyle.enabled && !accessible && urls[0] ? renderQrTerminal(urls[0]) : null;
-  process.stdout.write(
+  const qr =
+    activeStyle.enabled && !accessible && shouldShowServeQr(networkMode, urls[0]) && urls[0]
+      ? renderQrTerminal(urls[0])
+      : null;
+  renderBanner = (code, codeTtlMs, providerLabel, model) =>
     buildServeBanner({
       urls,
-      code: handle.pairingCode,
-      codeTtlMs: handle.manager.codeTtlMs,
-      providerLabel: PROVIDERS[config.provider].label,
-      model: getActiveModel(config),
+      code,
+      codeTtlMs,
+      providerLabel,
+      model,
       networkMode,
       style: activeStyle,
       qr,
       accessible,
       columns: process.stdout.columns,
-    }),
+    });
+  process.stdout.write(
+    renderBanner(
+      handle.pairingCode,
+      handle.manager.codeTtlMs,
+      PROVIDERS[config.provider].label,
+      getActiveModel(config),
+    ),
   );
 
   await new Promise<void>((resolve) => {

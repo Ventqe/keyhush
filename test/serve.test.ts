@@ -17,7 +17,7 @@ import type {
 } from '../src/providers/types.js';
 import { maskKey, Secret } from '../src/security/secrets.js';
 import { hashToken } from '../src/serve/pairing.js';
-import { startServeServer, type ServeServerHandle } from '../src/serve/server.js';
+import { startServeServer, type PairingRefreshEvent, type ServeServerHandle } from '../src/serve/server.js';
 import { plainStyle } from '../src/ui/style.js';
 import { fakeGroqKey, fakeOpenAIKey } from './helpers.js';
 
@@ -37,11 +37,16 @@ interface HarnessOptions {
   sessionTtlMs?: number;
   code?: string;
   checkOllama?: () => Promise<{ running: boolean; version?: string }>;
+  pairingLockoutMs?: number;
+  pairingRetryMs?: number;
+  keyLookup?: () => Promise<void>;
+  onPairingRefresh?: (event: PairingRefreshEvent) => void;
 }
 
-function keyStoreFor(keys: KeyMap): Pick<KeyStore, 'get'> {
+function keyStoreFor(keys: KeyMap, keyLookup?: () => Promise<void>): Pick<KeyStore, 'get'> {
   return {
     async get(provider: ProviderId): Promise<ResolvedKey | null> {
+      if (keyLookup) await keyLookup();
       const raw = keys[provider];
       return raw ? { secret: new Secret(raw), source: 'keychain' } : null;
     },
@@ -77,9 +82,10 @@ async function startHarness(t: TestContext, options: HarnessOptions = {}) {
   const { providers, chats, modelCalls } = fakeProviders(options.behavior);
   const saved: Config[] = [];
   const logs: string[] = [];
+  const refreshes: PairingRefreshEvent[] = [];
   const handle = await startServeServer({
     config: options.config ?? withProvider(createDefaultConfig(), 'openai'),
-    keys: keyStoreFor(options.keys ?? {}),
+    keys: keyStoreFor(options.keys ?? {}, options.keyLookup),
     providers,
     saveConfig: async (next) => {
       saved.push(next);
@@ -94,6 +100,12 @@ async function startHarness(t: TestContext, options: HarnessOptions = {}) {
     ...(options.codeTtlMs !== undefined ? { codeTtlMs: options.codeTtlMs } : {}),
     ...(options.sessionTtlMs !== undefined ? { sessionTtlMs: options.sessionTtlMs } : {}),
     ...(options.code !== undefined ? { code: options.code } : {}),
+    ...(options.pairingLockoutMs !== undefined ? { pairingLockoutMs: options.pairingLockoutMs } : {}),
+    ...(options.pairingRetryMs !== undefined ? { pairingRetryMs: options.pairingRetryMs } : {}),
+    onPairingRefresh: (event) => {
+      refreshes.push(event);
+      options.onPairingRefresh?.(event);
+    },
   });
   t.after(async () => {
     await handle.close();
@@ -103,6 +115,7 @@ async function startHarness(t: TestContext, options: HarnessOptions = {}) {
     base: `http://127.0.0.1:${handle.port}`,
     saved,
     logs,
+    refreshes,
     chats,
     modelCalls,
   };
@@ -256,7 +269,7 @@ test('serve args default to this PC only, --lan warns clearly, and URLs pick LAN
   assert.deepEqual(serveUrls('::1', 7575), ['http://[::1]:7575/']);
 });
 
-test('serves the phone page, refuses unpaired chat and commands, and pairs once', async (t) => {
+test('serves the phone page, refuses unpaired chat and commands, and pairs once per code', async (t) => {
   const h = await startHarness(t, { keys: { openai: fakeOpenAIKey() }, code: '123456' });
 
   const page = await http(h.base, '/');
@@ -336,17 +349,51 @@ test('serves the phone page, refuses unpaired chat and commands, and pairs once'
   assert.ok(Array.isArray(state.json.providers));
   assert.ok(!state.text.includes(paired.token));
 
-  const reused = await http(h.base, '/api/pair', { body: { code: '123456' } });
-  assert.equal(reused.status, 401);
-  assert.equal(reused.json.reason, 'used');
-  assert.equal(reused.setCookie, null);
+  const retried = await pairPhone(h.base, '123456');
+  assert.notEqual(retried.token, paired.token);
   assert.equal(h.handle.manager.sessionCount(), 1);
+  const oldSession = await http(h.base, '/api/session', { cookie: paired.cookie });
+  assert.deepEqual(oldSession.json, { paired: false });
+  const newSession = await http(h.base, '/api/session', { cookie: retried.cookie });
+  assert.equal(newSession.json.paired, true);
+  assert.equal(h.refreshes.length, 0);
 
   assert.ok(!h.logs.join('\n').includes('123456'));
   assert.ok(!h.logs.join('\n').includes(paired.token));
+  assert.ok(!h.logs.join('\n').includes(retried.token));
 });
 
-test('pairing expiry and lockout are enforced by the HTTP API', async (t) => {
+test('a lost pairing response can be retried briefly by the same client, then the code is used', async (t) => {
+  let now = 100_000;
+  const h = await startHarness(t, {
+    now: () => now,
+    code: '246810',
+    codeTtlMs: 600_000,
+    sessionTtlMs: 600_000,
+    pairingRetryMs: 5_000,
+  });
+  const first = await pairPhone(h.base, '246810');
+
+  now += 5_000;
+  const retried = await pairPhone(h.base, '246810');
+  assert.notEqual(retried.token, first.token);
+  assert.equal(h.handle.manager.sessionCount(), 1);
+  const oldSession = await http(h.base, '/api/session', { cookie: first.cookie });
+  assert.deepEqual(oldSession.json, { paired: false });
+  const newSession = await http(h.base, '/api/session', { cookie: retried.cookie });
+  assert.equal(newSession.json.paired, true);
+
+  now += 1;
+  const late = await http(h.base, '/api/pair', { body: { code: '246810' } });
+  assert.equal(late.status, 401);
+  assert.equal(late.json.reason, 'used');
+  assert.match(late.json.error, /already used/i);
+  assert.equal(late.setCookie, null);
+  assert.equal(h.handle.manager.sessionCount(), 1);
+  assert.ok(!h.logs.join('\n').includes('246810'));
+});
+
+test('expired pairing codes rotate to a fresh code and re-arm pairing', async (t) => {
   let now = 1_000;
   const expiring = await startHarness(t, { now: () => now, codeTtlMs: 60_000, code: '111111' });
   now += 60_000;
@@ -357,19 +404,131 @@ test('pairing expiry and lockout are enforced by the HTTP API', async (t) => {
   assert.equal(expired.setCookie, null);
   assert.equal(expiring.handle.manager.sessionCount(), 0);
 
-  const lock = await startHarness(t, { code: '123456' });
+  assert.equal(expiring.refreshes.length, 1);
+  const refresh = expiring.refreshes[0];
+  assert.ok(refresh);
+  assert.equal(refresh.reason, 'expired');
+  assert.match(refresh.code, /^\d{6}$/);
+  assert.notEqual(refresh.code, '111111');
+  assert.equal(refresh.providerLabel, 'OpenAI');
+  assert.equal(refresh.model, 'gpt-6-luna');
+  assert.equal(expiring.handle.pairingCode, refresh.code);
+  assert.equal(expiring.handle.manager.pairingState(), 'active');
+  assert.ok(!expiring.logs.join('\n').includes(refresh.code));
+
+  await pairPhone(expiring.base, refresh.code);
+  assert.equal(expiring.handle.manager.sessionCount(), 1);
+});
+
+test('expired pairing codes rotate automatically on the clock', async (t) => {
+  const timed = await startHarness(t, { code: '654321', codeTtlMs: 200 });
+  const start = Date.now();
+  while (timed.refreshes.length === 0 && Date.now() - start < 1_500) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.ok(timed.refreshes.length > 0, 'expected an automatic expiry rotation');
+  const refresh = timed.refreshes[0];
+  assert.ok(refresh);
+  assert.equal(refresh.reason, 'expired');
+  assert.notEqual(refresh.code, '654321');
+  assert.match(refresh.code, /^\d{6}$/);
+  assert.notEqual(timed.handle.manager.code, '654321');
+});
+
+test('a paired code rotates to a fresh code when its timer ends', async (t) => {
+  const h = await startHarness(t, {
+    code: '246135',
+    codeTtlMs: 40,
+    pairingRetryMs: 0,
+  });
+  const paired = await pairPhone(h.base, '246135');
+  assert.ok(paired.cookie);
+  assert.equal(h.handle.manager.pairingState(), 'used');
+
+  const deadline = Date.now() + 1_500;
+  while (h.refreshes.length === 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const refresh = h.refreshes[0];
+  assert.ok(refresh, 'expected a fresh code after the used code expiry');
+  assert.equal(refresh.reason, 'expired');
+  assert.match(refresh.code, /^\d{6}$/);
+  assert.notEqual(refresh.code, '246135');
+  assert.equal(h.handle.pairingCode, refresh.code);
+  assert.equal(h.handle.manager.pairingState(), 'active');
+  assert.ok(!h.logs.join('\n').includes(refresh.code));
+});
+
+test('per-client wrong-code cooldown returns 429, rotates the code, and recovers', async (t) => {
+  let now = 5_000;
+  const lock = await startHarness(t, {
+    now: () => now,
+    code: '123456',
+    codeTtlMs: 600_000,
+    pairingLockoutMs: 2_000,
+    pairingRetryMs: 0,
+  });
   for (let attempt = 0; attempt < 5; attempt++) {
     const res = await http(lock.base, '/api/pair', { body: { code: '999999' } });
     assert.equal(res.status, attempt === 4 ? 429 : 401);
     assert.equal(res.setCookie, null);
+    if (attempt < 4) {
+      assert.equal(res.json.reason, 'invalid');
+      assert.equal(res.json.attemptsLeft, 4 - attempt);
+    }
   }
-  const locked = await http(lock.base, '/api/pair', { body: { code: '123456' } });
+  assert.equal(lock.refreshes.length, 1);
+  const refresh = lock.refreshes[0];
+  assert.ok(refresh);
+  assert.equal(refresh.reason, 'locked');
+  assert.notEqual(refresh.code, '123456');
+  assert.equal(lock.handle.pairingCode, refresh.code);
+
+  const locked = await http(lock.base, '/api/pair', { body: { code: refresh.code } });
   assert.equal(locked.status, 429);
   assert.equal(locked.json.reason, 'locked');
+  assert.equal(locked.json.retryAfterSeconds, 2);
+  assert.equal(locked.headers.get('retry-after'), '2');
   assert.match(locked.json.error, /locked/i);
   assert.equal(locked.setCookie, null);
   assert.ok(lock.logs.some((line) => /Pairing locked/.test(line)));
+  assert.ok(!lock.logs.join('\n').includes(refresh.code));
+  assert.ok(!lock.logs.join('\n').includes('123456'));
   assert.equal(lock.handle.manager.sessionCount(), 0);
+
+  now += 2_000;
+  await pairPhone(lock.base, refresh.code);
+  assert.equal(lock.handle.manager.sessionCount(), 1);
+});
+
+test('unpair revokes one session and re-arms pairing with a fresh code', async (t) => {
+  const h = await startHarness(t, { keys: { openai: fakeOpenAIKey() }, code: '135790' });
+  const first = await pairPhone(h.base, '135790');
+  const unpair = await http(h.base, '/api/unpair', { method: 'POST', cookie: first.cookie });
+  assert.equal(unpair.status, 200);
+  assert.equal(unpair.json.ok, true);
+  assert.match(unpair.setCookie ?? '', /Max-Age=0/);
+  assert.equal(h.handle.manager.sessionCount(), 0);
+  const oldSession = await http(h.base, '/api/session', { cookie: first.cookie });
+  assert.deepEqual(oldSession.json, { paired: false });
+
+  assert.equal(h.refreshes.length, 1);
+  const refresh = h.refreshes[0];
+  assert.ok(refresh);
+  assert.equal(refresh.reason, 'unpaired');
+  assert.notEqual(refresh.code, '135790');
+  assert.equal(h.handle.pairingCode, refresh.code);
+  assert.equal(h.handle.manager.pairingState(), 'active');
+  assert.ok(h.logs.includes('Phone unpaired.'));
+  assert.ok(!h.logs.join('\n').includes(refresh.code));
+
+  const oldCode = await http(h.base, '/api/pair', { body: { code: '135790' } });
+  assert.equal(oldCode.status, 401);
+  assert.equal(oldCode.setCookie, null);
+  const second = await pairPhone(h.base, refresh.code);
+  const newSession = await http(h.base, '/api/session', { cookie: second.cookie });
+  assert.equal(newSession.json.paired, true);
+  assert.equal(h.handle.manager.sessionCount(), 1);
 });
 
 test('streams replies, keeps per-session history, and /clear resets it', async (t) => {
@@ -601,4 +760,214 @@ test('sessions expire on the clock, unpair revokes the token, and shutdown ends 
   await h3.handle.close();
   assert.equal(h3.handle.manager.sessionCount(), 0);
   assert.equal(h3.handle.manager.authenticate(third.token), null);
+});
+
+test('a second chat gets 409 while the first chat holds the lock during key lookup', async (t) => {
+  let releaseKey = (): void => {};
+  const keyGate = new Promise<void>((resolve) => {
+    releaseKey = resolve;
+  });
+  let markKeyStarted = (): void => {};
+  const keyStarted = new Promise<void>((resolve) => {
+    markKeyStarted = resolve;
+  });
+  t.after(() => releaseKey());
+
+  const h = await startHarness(t, {
+    keys: { openai: fakeOpenAIKey() },
+    code: '123456',
+    keyLookup: async () => {
+      markKeyStarted();
+      await keyGate;
+    },
+    behavior: {
+      chat: async (_request, onText) => {
+        onText('one reply');
+      },
+    },
+  });
+  const { cookie } = await pairPhone(h.base, '123456');
+
+  const firstPromise = http(h.base, '/api/chat', { body: { message: 'First' }, cookie });
+  await keyStarted;
+
+  const second = await http(h.base, '/api/chat', { body: { message: 'Second' }, cookie });
+  assert.equal(second.status, 409);
+  assert.equal(second.json.ok, false);
+  assert.match(second.json.error, /still streaming/i);
+  assert.equal(h.chats.length, 0);
+
+  releaseKey();
+  const first = await firstPromise;
+  assert.equal(first.status, 200);
+  assert.ok(parseStream(first.text).some((event) => event.type === 'done'));
+  assert.equal(h.chats.length, 1);
+
+  const third = await http(h.base, '/api/chat', { body: { message: 'Third' }, cookie });
+  assert.equal(third.status, 200);
+  assert.equal(h.chats.length, 2);
+});
+
+test('unpair during a slow key lookup cancels the chat instead of streaming', async (t) => {
+  let releaseKey = (): void => {};
+  const keyGate = new Promise<void>((resolve) => {
+    releaseKey = resolve;
+  });
+  let markKeyStarted = (): void => {};
+  const keyStarted = new Promise<void>((resolve) => {
+    markKeyStarted = resolve;
+  });
+  t.after(() => releaseKey());
+
+  const h = await startHarness(t, {
+    keys: { openai: fakeOpenAIKey() },
+    code: '123456',
+    keyLookup: async () => {
+      markKeyStarted();
+      await keyGate;
+    },
+  });
+  const { cookie } = await pairPhone(h.base, '123456');
+
+  const chatPromise = http(h.base, '/api/chat', { body: { message: 'Slow hello' }, cookie });
+  await keyStarted;
+  const unpair = await http(h.base, '/api/unpair', { method: 'POST', cookie });
+  assert.equal(unpair.status, 200);
+  releaseKey();
+  const chat = await chatPromise;
+  assert.equal(chat.status, 401);
+  assert.equal(chat.json.reason, 'session_expired');
+  assert.equal(h.chats.length, 0);
+  assert.equal(h.handle.manager.sessionCount(), 0);
+});
+
+test('unpair during a slow command cancels its result', async (t) => {
+  let releaseModels = (): void => {};
+  const modelsGate = new Promise<void>((resolve) => {
+    releaseModels = resolve;
+  });
+  let markModelsStarted = (): void => {};
+  const modelsStarted = new Promise<void>((resolve) => {
+    markModelsStarted = resolve;
+  });
+  t.after(() => releaseModels());
+
+  const h = await startHarness(t, {
+    keys: { openai: fakeOpenAIKey() },
+    code: '123456',
+    behavior: {
+      listModels: async () => {
+        markModelsStarted();
+        await modelsGate;
+        return [{ id: 'gated-model' }];
+      },
+    },
+  });
+  const { cookie } = await pairPhone(h.base, '123456');
+
+  const commandPromise = http(h.base, '/api/command', { body: { command: '/models' }, cookie });
+  await modelsStarted;
+  const unpair = await http(h.base, '/api/unpair', { method: 'POST', cookie });
+  assert.equal(unpair.status, 200);
+  releaseModels();
+  const command = await commandPromise;
+  assert.equal(command.status, 401);
+  assert.equal(command.json.reason, 'session_expired');
+  assert.equal(h.handle.manager.sessionCount(), 0);
+});
+
+test('commands get 409 while a chat streams and work again after it finishes', async (t) => {
+  let releaseChat = (): void => {};
+  const chatGate = new Promise<void>((resolve) => {
+    releaseChat = resolve;
+  });
+  let markChatStarted = (): void => {};
+  const chatStarted = new Promise<void>((resolve) => {
+    markChatStarted = resolve;
+  });
+  t.after(() => releaseChat());
+
+  const h = await startHarness(t, {
+    keys: { openai: fakeOpenAIKey() },
+    code: '123456',
+    behavior: {
+      chat: async (_request, onText) => {
+        onText('part');
+        markChatStarted();
+        await chatGate;
+        onText(' done');
+      },
+    },
+  });
+  const { cookie } = await pairPhone(h.base, '123456');
+
+  const firstPromise = http(h.base, '/api/chat', { body: { message: 'Hello' }, cookie });
+  await chatStarted;
+
+  const blockedCommand = await http(h.base, '/api/command', { body: { command: '/clear' }, cookie });
+  assert.equal(blockedCommand.status, 409);
+  assert.equal(blockedCommand.json.ok, false);
+  assert.match(blockedCommand.json.error, /still streaming/i);
+
+  const blockedChat = await http(h.base, '/api/chat', { body: { message: 'Again' }, cookie });
+  assert.equal(blockedChat.status, 409);
+  assert.equal(h.chats.length, 1);
+
+  releaseChat();
+  const first = await firstPromise;
+  assert.equal(first.status, 200);
+  assert.ok(parseStream(first.text).some((event) => event.type === 'done'));
+
+  const after = await http(h.base, '/api/command', { body: { command: '/status' }, cookie });
+  assert.equal(after.status, 200);
+  assert.equal(after.json.ok, true);
+  assert.match(after.json.text, /provider  OpenAI/);
+});
+
+test('a second command gets 409 while the first command runs, and errors release the lock', async (t) => {
+  let releaseModels = (): void => {};
+  const modelsGate = new Promise<void>((resolve) => {
+    releaseModels = resolve;
+  });
+  let markModelsStarted = (): void => {};
+  const modelsStarted = new Promise<void>((resolve) => {
+    markModelsStarted = resolve;
+  });
+  t.after(() => releaseModels());
+
+  const h = await startHarness(t, {
+    keys: { openai: fakeOpenAIKey() },
+    code: '123456',
+    behavior: {
+      listModels: async () => {
+        markModelsStarted();
+        await modelsGate;
+        return [{ id: 'gated-model' }];
+      },
+    },
+  });
+  const { cookie } = await pairPhone(h.base, '123456');
+
+  const firstPromise = http(h.base, '/api/command', { body: { command: '/models' }, cookie });
+  await modelsStarted;
+
+  const blocked = await http(h.base, '/api/command', { body: { command: '/status' }, cookie });
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.json.ok, false);
+  assert.match(blocked.json.error, /still streaming/i);
+
+  const blockedChat = await http(h.base, '/api/chat', { body: { message: 'Hello' }, cookie });
+  assert.equal(blockedChat.status, 409);
+
+  releaseModels();
+  const first = await firstPromise;
+  assert.equal(first.status, 200);
+  assert.equal(first.json.ok, true);
+  assert.match(first.json.text, /gated-model/);
+
+  const invalid = await http(h.base, '/api/command', { body: { command: '' }, cookie });
+  assert.equal(invalid.status, 400);
+  const after = await http(h.base, '/api/command', { body: { command: '/status' }, cookie });
+  assert.equal(after.status, 200);
+  assert.equal(after.json.ok, true);
 });
