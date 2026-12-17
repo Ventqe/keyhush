@@ -42,7 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `keyhush serve [--lan] [--host <address>] [--port <number>]`: a local web server that serves a mobile-friendly chat page for your phone. The PC holds the keys and makes the provider requests; the phone is only a screen and keyboard.
   - Binds `127.0.0.1` (this PC only) by default. `--lan` binds `0.0.0.0` and `--host` binds one address. Network mode prints a clear plain-HTTP warning. Default port is `7575`.
   - The terminal prints the URL, a one-time 6-digit pairing code (5-minute expiry, one use, locks after 5 wrong tries) and a QR code of the URL from the built-in encoder (no new dependency).
-  - Sessions use a random 256-bit token kept in an HttpOnly, SameSite=Strict cookie on the phone. On the PC only the SHA-256 hash of the token is stored. Sessions expire after 12 hours; **Unpair this phone** revokes the token; `Ctrl+C` stops the server and ends all sessions.
+  - Sessions use a random 256-bit token kept in an HttpOnly, SameSite=Strict cookie on the phone. On the PC only the SHA-256 hash is stored. Sessions expire after 12 hours; **Unpair this phone** revokes the token; `Ctrl+C` stops the server and ends all sessions.
   - Phone page: dark teal hush design with the mascot, streamed replies in message bubbles, provider and model shown, working `/help`, `/clear`, `/status`, `/provider [name]`, `/model [id]` and `/models [all]`, plus a provider/model settings sheet and an unpair button. No external CDNs, analytics, accounts, email or HTML forms.
   - The server reads the same config and keychain as the CLI. `/provider` and `/model` changes on the phone save to the same config.
 - `keyhush --help` lists `keyhush serve` and its options.
