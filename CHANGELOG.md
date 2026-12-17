@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
 ### Added
 
 - Claude Code-style terminal experience while keyhush stays a general chat for any AI model:
@@ -14,7 +16,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Thinking spinner with an animated mark and one random word per request: Simmering…, Cooking…, Thinking…, Brewing…, Hushing…, Marinating…, Whipping something up…, Percolating…. Stops on the first token, on error and on Ctrl+C, and stays off when stdout is not a TTY.
   - Streamed markdown replies with colour for headings, bold, italic, inline code, code blocks, lists, quotes and links. Uses a small built-in renderer (no new dependency), flushes cleanly and keeps non-TTY output plain.
   - `/theme [hush|dark|light|plain]` command saved in the user config. The default is the hush teal theme; `/status` shows the current theme.
-- Tests for spinner word selection and stop, theme selection and config validation, input box fallback and multi-line keys, markdown rendering and streaming, banner output, and plain non-TTY chat output (fake providers only).
+- One-shot pipe mode: `git diff | keyhush "review this"`, `echo "explain this" | keyhush` and `keyhush "summarise README.md"` send piped stdin plus the prompt once, stream the reply to stdout and exit. Exit code `0` is success, `1` is an error and `2` means nothing to send. The spinner goes to stderr only when stdout is a terminal; piped output is plain text. It never starts the chat screen or runs setup, uses the configured provider, key and model, includes `KEYHUSH.md`, and applies the spend cap. Missing setup stops with a clear error.
+- Project memory: a `KEYHUSH.md` file in the current folder or a parent folder (up to 16 KB) is read and added as context in chat and pipe mode. `/memory` shows whether one is loaded and where it is, and `/memory init` creates a starter `KEYHUSH.md` without overwriting an existing file. `/status` shows a short `memory` line.
+- `/image <path>` in chat: attaches one local PNG, JPEG, GIF or WebP image (up to 5 MB, checked from file contents) to the next message. Provider-specific image parts for OpenAI, Anthropic, Google Gemini, OpenRouter, Ollama and custom OpenAI-compatible endpoints; Groq gives a friendly error. `/clear` removes an attached image.
+- `/cost` and spend cap: `/cost` shows estimated session tokens and estimated cost from a small editable pricing table (`src/cost/pricing.ts`). `/cost cap 0.50` sets a per-provider cap in the provider's currency (plain numbers; USD/GBP shown), saved in `config.json`; `/cost cap off` clears it. Before each request keyhush estimates the cost and, if the cap would be passed, stops with a clear message and asks in interactive chat before going over. Pipe mode cannot ask and refuses. Unknown prices are labelled unknown, and nothing secret is stored.
+- `keyhush --help` documents pipe mode, project memory and the new chat commands.
+- Tests for spinner word selection and stop, theme selection and config validation, input box fallback and multi-line keys, and markdown rendering and streaming, banner output, and plain non-TTY chat output (fake providers only).
+- Tests for pipe mode, memory discovery and starter file, image checks and provider image payloads, pricing lookup and spend caps, chat `/memory`, `/image` and `/cost` flows (including ask-before-over), and CLI routing, all with fake keys and mocked providers.
+
+### Changed
+
+- Version bumped to 0.3.0.
+- README command tables, privacy table, tested notes and Coming next updated for v0.3.0.
+
+### Notes
+
+- Pricing in `src/cost/pricing.ts` is a rough, editable estimate table, not live billing. Edit it if your provider's prices differ. Token counts and costs are labelled as estimates where they are counted locally, and unknown prices are labelled unknown.
+- Images are read from local disk, kept in memory and sent only to the chosen provider with the next message. The 5 MB limit is per image.
+- v0.3.0 was checked with local tests, mocked providers and a terminal smoke test against a mock server. Real vision requests, live provider usage reporting and real bills were not exercised here.
 
 ## [0.2.0] - 2026-12-17
 
@@ -23,7 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `keyhush serve [--lan] [--host <address>] [--port <number>]`: a local web server that serves a mobile-friendly chat page for your phone. The PC holds the keys and makes the provider requests; the phone is only a screen and keyboard.
   - Binds `127.0.0.1` (this PC only) by default. `--lan` binds `0.0.0.0` and `--host` binds one address. Network mode prints a clear plain-HTTP warning. Default port is `7575`.
   - The terminal prints the URL, a one-time 6-digit pairing code (5-minute expiry, one use, locks after 5 wrong tries) and a QR code of the URL from the built-in encoder (no new dependency).
-  - Sessions use a random 256-bit token kept in an HttpOnly, SameSite=Strict cookie on the phone. On the PC only the SHA-256 hash is stored. Sessions expire after 12 hours; **Unpair this phone** revokes the token; `Ctrl+C` stops the server and ends all sessions.
+  - Sessions use a random 256-bit token kept in an HttpOnly, SameSite=Strict cookie on the phone. On the PC only the SHA-256 hash of the token is stored. Sessions expire after 12 hours; **Unpair this phone** revokes the token; `Ctrl+C` stops the server and ends all sessions.
   - Phone page: dark teal hush design with the mascot, streamed replies in message bubbles, provider and model shown, working `/help`, `/clear`, `/status`, `/provider [name]`, `/model [id]` and `/models [all]`, plus a provider/model settings sheet and an unpair button. No external CDNs, analytics, accounts, email or HTML forms.
   - The server reads the same config and keychain as the CLI. `/provider` and `/model` changes on the phone save to the same config.
 - `keyhush --help` lists `keyhush serve` and its options.
@@ -31,7 +50,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Security
 
-- The phone API never returns API keys, in any form, including masked keys. `/status` and `/provider` on the phone show only whether a key is saved on the PC. Provider errors are redacted and any masked key is replaced with `[hidden]` before it reaches the browser.
+- The phone API never returns API keys, in any form, including masked keys. `/status` and `/provider` on the phone show only whether a key is saved on the PC. Provider URLs are redacted and any masked key is replaced with `[hidden]` before it reaches the browser.
 - Server logs never include keys, tokens, pairing codes or chat text. Unexpected server errors log only a short generic line.
 - Security headers on responses: strict Content-Security-Policy (`default-src 'self'`, no inline scripts or styles, `frame-ancestors 'none'`, `form-action 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a restrictive Permissions-Policy. No CORS headers are sent; cross-origin POSTs are refused; API POSTs require `application/json`; request bodies and chat messages have size limits.
 - Plain HTTP warning for `--lan`, plus clear notes in the terminal, README and SECURITY.md: traffic is not encrypted on Wi-Fi; use a trusted Wi-Fi or Tailscale outside home; never expose the port to the internet.
@@ -69,7 +88,7 @@ First public release.
 - `keyhush --version` and `keyhush --help`.
 - Per-provider saved models, so switching providers keeps each model choice.
 - Piped input mode with clear errors and no interactive prompts.
-- `Ctrl+C` stops a streaming reply and discards the partial turn; `Ctrl+C` at idle or `Ctrl+D` exits.
+- `Ctrl+C` stops a streaming reply and discards the partial turn; `Ctrl+C` discards a partial reply; `Ctrl+C` at idle or `Ctrl+D` exits.
 - Provider model listing with `/models`; OpenRouter shows free models only by default and all models with `/models all`.
 
 ### Security
@@ -78,8 +97,7 @@ First public release.
 - Keys resolve in this order: provider-specific env var, OS keychain, fallback file. Namespaced variables (`KEYHUSH_<PROVIDER>_API_KEY`) win over standard ones. Custom endpoints use only `KEYHUSH_CUSTOM_API_KEY`.
 - Config and credential files must be regular files. Symlinks are refused. Config writes are atomic and owner-only. Fallback file permissions are reset to `0600` before reading.
 - Repo guard: keyhush refuses to keep config inside the current Git repository, the package folder, or the Git repository containing the package folder, including paths reached through symlinks.
-- `Secret` wrapper masks keys in strings, templates, JSON and `inspect`. Setup, banners, `/status`, `/provider`, errors and crash handlers show masked keys only (for example, `sk-...4f2a`).
-- `redactText` removes loaded secrets (raw, URL-encoded and base64 forms) and common token shapes from error text. Provider error details are cleaned and shortened; request headers and raw network errors are not displayed.
+- Secret wrapper masks keys in strings, templates, JSON and `inspect`. Provider names are never displayed in setup banners.
 - All provider requests use `redirect: 'manual'` and reject redirects, so keys stay on the selected host. No proxy agent is configured. Gemini sends its key in `x-goog-api-key`, not in a URL. Ollama never receives an `Authorization` header. OpenRouter's model catalog is fetched without the key.
 - Custom base URLs must be HTTPS, or HTTP only for `localhost`, `127.0.0.1` or `[::1]`; embedded credentials, queries and fragments are rejected.
 - Conversations are kept in memory only. No telemetry, analytics, crash reporting, update checks, proxies or keyhush servers.
