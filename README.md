@@ -76,7 +76,7 @@ npx github:Ventqe/keyhush
 If you run `keyhush` in a terminal with no config yet, setup starts on its own.
 In a pipe, it stops and tells you to run `keyhush init`.
 
-> **Release status:** v0.2.0 is on GitHub, not on npm yet. Use
+> **Release status:** v0.3.0 is on GitHub, not on npm yet. Use
 > `npx github:Ventqe/keyhush` (npm builds it on first run). After the owner
 > publishes to npm, `npx keyhush` and `npm install -g keyhush` will work too.
 
@@ -156,6 +156,8 @@ with `/help`, `/clear`, `/status`, `/provider [name]`, `/model [id]` and
 `/models [all]`. The settings button opens provider and model controls. Changes
 on the phone save the same config as the CLI and keep the conversation history.
 `/exit` and `/quit` are not needed: tap **Unpair this phone** to end the session.
+The phone page does not have `/memory`, `/image`, `/cost` or `/theme`; use the
+terminal for those.
 
 **Read this before you use `--lan`.**
 
@@ -199,7 +201,7 @@ change the model with `/model`.
 Free tiers change. Check the provider's docs before you rely on one. Use
 `/models` to see what your key can access today.
 
-## What you can do today (v0.2.0)
+## What you can do today (v0.3.0)
 
 Simple by default. Start with `keyhush init`, then `keyhush`, and chat. The rest
 is there when you want it.
@@ -214,6 +216,9 @@ From the shell:
 | Command | What it does |
 | --- | --- |
 | `keyhush`, `keyhush chat` | Start chatting. In a terminal with no config, setup starts first |
+| `keyhush "<prompt>"` | One-shot: send one prompt, stream the reply to stdout, then exit. Does not start the chat screen |
+| `git diff \| keyhush "review this"` | One-shot with piped stdin: send the piped text plus the prompt |
+| `echo "explain this" \| keyhush` | One-shot with piped stdin only: send the piped text as the prompt |
 | `keyhush init`, `keyhush login` | Guided setup: provider, hidden key input, model |
 | `keyhush logout [provider]`, `keyhush forget [provider]` | Remove a saved key from the OS keychain and the fallback file. Default is the active provider. It does not unset environment variables; it names any variable that is still set |
 | `keyhush serve [--lan] [--port N] [--host ADDR]` | Start the phone chat page on this PC. This PC only by default. See [Use it from your phone](#use-it-from-your-phone) |
@@ -228,20 +233,110 @@ Inside chat:
 | `/provider [name]` | List providers and their saved state, or switch provider. Conversation history is kept |
 | `/model [id]` | Show the current model, or set one for this provider. The model is remembered per provider |
 | `/models [all]` | List models. OpenRouter shows free models by default; `/models all` shows paid ones too. Ollama lists installed local models |
-| `/status` | Show provider, model, theme, masked key and its source, endpoint, and history size. For Ollama, also show whether it is running |
+| `/status` | Show provider, model, theme, masked key and its source, endpoint, history size, and the loaded memory file (for example `KEYHUSH.md`) |
 | `/theme [name]` | List themes or switch between `hush`, `dark`, `light` and `plain`. Saved in your config |
-| `/clear` | Clear the conversation |
+| `/memory [init]` | Show whether a `KEYHUSH.md` memory file is loaded, or create a starter `KEYHUSH.md` in the current folder |
+| `/image <path>` | Attach a local image (PNG, JPEG, GIF or WebP, up to 5 MB) to the next message for vision models |
+| `/cost [cap <amount>\|off]` | Show estimated session tokens and cost, or set or clear a spend cap in the provider's currency (plain number, for example `/cost cap 0.50`) |
+| `/clear` | Clear the conversation and remove any attached image |
 | `/exit`, `/quit` | Quit |
 
 - `Ctrl+C` while a reply is streaming stops the reply and discards the partial
   turn. `Ctrl+C` at the prompt or `Ctrl+D` exits.
 - A turn is added to history only after the reply completes. A failed or stopped
   turn is not kept.
-- Piped input works in chat mode: `printf 'Explain rust ownership\n/exit\n' | keyhush`.
-  User lines are echoed in piped mode. One-shot pipe mode is planned.
+- `keyhush chat` still reads piped lines as chat input:
+  `printf 'Explain rust ownership\n/exit\n' | keyhush chat`. A bare `keyhush`
+  with piped stdin is one-shot mode instead. See the next section.
 
-These are all the slash commands today, including `/theme`. `/agent`, `/duo`
-and the rest are still planned; see [Coming next](#coming-next).
+These are all the slash commands today, including `/theme`, `/memory`, `/image`
+and `/cost`. `/agent`, `/duo` and the rest are still planned; see
+[Coming next](#coming-next).
+
+### Pipe and one-shot mode
+
+Send one prompt from a script or a pipe. keyhush does not start the chat screen,
+does not run setup and never prompts for a key.
+
+```bash
+git diff | keyhush "review this"
+echo "explain this" | keyhush
+keyhush "summarise README.md"
+```
+
+- Piped stdin and the prompt text go to your configured provider and model as
+  one message. Exit code `0` means success, `1` means an error, and `2` means
+  there was nothing to send.
+- It uses the same config, provider, model and key storage as chat. If there is
+  no config or no key, it stops with a clear message that tells you to run
+  `keyhush init`.
+- The spinner writes to stderr only when stdout is a terminal. When stdout is
+  piped or redirected, the reply is plain text with no spinner and no colour.
+- A `KEYHUSH.md` memory file is included as context, and your spend cap applies.
+  In pipe mode there is nobody to ask, so a request that would pass the cap
+  stops with an error.
+- Images are a chat command (`/image`), not a pipe flag.
+
+### Project memory (KEYHUSH.md)
+
+If a file named `KEYHUSH.md` exists in the current folder or a parent folder,
+keyhush finds the nearest one, reads it, and adds it as context for chat and
+pipe mode. Use it for project notes, rules and style hints, like `CLAUDE.md`.
+
+- `/memory` shows whether a memory file is loaded and where it is.
+- `/memory init` creates a small starter `KEYHUSH.md` in the current folder. It
+  will not overwrite an existing file.
+- `/status` shows a short memory line, for example `memory    KEYHUSH.md`.
+- Keep it small, plain markdown and short. The whole file is sent to the chosen
+  provider with your messages, so do not put secrets, keys or private data in it.
+- Files are capped at 16 KB. A larger file is cut off and keyhush says so.
+- Prompt injection is still possible in a memory file. Treat it as part of your
+  own notes, and check what you put in it.
+
+### Images in chat (`/image`)
+
+`/image <path>` attaches one local image to your next message for models that
+can see images.
+
+- Supported files: PNG, JPEG, GIF and WebP, detected from the file contents.
+  The limit is 5 MB per image. Missing files, folders, other file types and large
+  files get a clear error.
+- Vision works with OpenAI, Anthropic, Google Gemini, OpenRouter, Ollama and
+  custom OpenAI-compatible endpoints. Groq does not support images in keyhush
+  yet and gives a friendly error before you attach one.
+- keyhush shows the file name and size and tells you it is attached. Send your
+  next message to include it. `/clear` removes the attached image as well as the
+  conversation history.
+- The image is read from your PC and sent only to the provider you selected with
+  that message. keyhush does not upload it anywhere else and does not write a
+  copy into the config folder.
+- Model support varies. If a model cannot read images, the provider returns an
+  error and keyhush shows a plain message.
+
+### Spend cap and `/cost`
+
+`/cost` shows the token usage and estimated cost for this chat session. `/cost`
+uses a small editable price table in `src/cost/pricing.ts` with common models.
+Prices are rough estimates, not live billing.
+
+- `/cost` shows estimated input and output tokens, the request count, the
+  estimated cost in the provider's currency (usually USD; the table also allows
+  GBP), and your current cap.
+- `/cost cap 0.50` sets a cap of `0.50` in the provider's currency for this
+  provider. Use a plain number with no currency symbol. keyhush says which
+  currency it means. `/cost cap off` clears the cap. Caps are saved per provider
+  in `config.json`; no secret data is stored.
+- Before each request keyhush estimates the cost. If that estimate would pass
+  your cap in interactive chat, keyhush stops and asks whether to go over. Say
+  `y` to continue or anything else to stop. Pipe mode cannot ask, so it stops
+  with a clear error.
+- Token counts come from the provider when it reports them. Otherwise keyhush
+  estimates them from text length and labels them as estimates.
+- When a model is not in the price table, keyhush says the cost is unknown
+  instead of guessing. Free OpenRouter `:free` models and local Ollama models
+  show as free.
+- A cap is a guard rail, not a bill. Providers may change prices, cache tokens
+  or charge for extras. Check your provider dashboard for real costs.
 
 ## Providers
 
@@ -316,9 +411,10 @@ what is sent:
 | Action | Destination | What is sent |
 | --- | --- | --- |
 | Chat from the phone page (`keyhush serve`) | Your phone browser to your PC over your local network (or Tailscale) | Pairing code (during pairing), chat messages, commands and the session cookie. No API key. The PC then sends the message to the provider as in the next row |
-| Send a chat message | The selected cloud provider's API endpoint | Your provider key in an auth header, the model ID, and the conversation so far |
-| Send a local chat message | `http://localhost:11434` (Ollama) | The model ID and the conversation. No key and no auth header |
-| Send a custom-endpoint chat message | The HTTPS base URL you configured | The model ID, conversation, and the key if you saved one |
+| Send a chat message or one-shot prompt | The selected cloud provider's API endpoint | Your provider key in an auth header, the model ID, the conversation so far, any attached image, and the contents of `KEYHUSH.md` if one is loaded |
+| Send a local chat message | `http://localhost:11434` (Ollama) | The model ID, the conversation, any attached image, and `KEYHUSH.md` if one is loaded. No key and no auth header |
+| Send a custom-endpoint chat message | The HTTPS base URL you configured | The model ID, conversation, any attached image, `KEYHUSH.md` if one is loaded, and the key if you saved one |
+| Attach an image with `/image <path>` | Nothing is sent when you attach | keyhush reads the file from your PC and keeps it in memory for the next message. It goes only to the selected provider with that message |
 | `/models` or setup model picker | The selected provider | A model-list request (with your key, except OpenRouter's public catalog and Ollama) |
 | Setup with Ollama | `http://localhost:11434/api/version` | A local version check |
 | Setup with custom endpoint | The base URL you typed | `GET <base>/models` (with the key if you saved one) |
@@ -379,8 +475,9 @@ What "unavailable" means:
 | Fallback keys | `credentials.json` in the config folder, mode `0600` (on Windows, an ACL that grants only the current user) |
 
 - `config.json` holds only `version`, `provider`, the last model for each
-  provider, and an optional `customBaseUrl`. It never holds keys, tokens or
-  transcripts.
+  provider, an optional `customBaseUrl`, an optional `theme`, and optional
+  `costCaps` (spend caps per provider). It never holds keys, tokens, transcripts
+  or images.
 - The fallback file is plaintext. It exists only for systems without a working
   keychain (common on headless Linux, containers, SSH sessions and some remote
   desktops). Prefer an env var on shared machines, or unlock or install a Secret
@@ -428,7 +525,7 @@ What "unavailable" means:
 Please report security problems privately. Read [SECURITY.md](SECURITY.md) for
 the reporting steps, design notes, known limits and scope.
 
-## What is tested in 0.2.0
+## What is tested in 0.3.0
 
 - Automated tests cover key masking and redaction, config validation, the repo
   and symlink guard, key lookup order, keychain-unavailable fallback,
@@ -440,6 +537,11 @@ the reporting steps, design notes, known limits and scope.
 - Terminal look tests cover the welcome banner, input box fallback and multi-line
   keys, spinner word selection and stop, markdown rendering and streaming, and
   theme selection and config validation.
+- v0.3.0 tests with fake keys and mocked providers cover one-shot pipe mode
+  (stdin plus prompt, clean stdout, spinner on stderr only for a terminal,
+  exit codes, missing setup), `KEYHUSH.md` discovery, `/memory` and
+  `/memory init`, `/image` checks and image parts for each vision provider,
+  `/cost` estimates and caps, the ask-before-going-over flow, and CLI routing.
 - v0.2.0 tests cover `keyhush serve` with fake keys and a mocked provider:
   option parsing and the `--lan` warning, pairing code expiry, one-time use and
   lockout, session token expiry, unpair revocation and shutdown, unpaired chat
@@ -454,33 +556,34 @@ the reporting steps, design notes, known limits and scope.
   local `keyhush serve` with a fake key and a mocked provider: pairing, streamed
   replies, provider and model controls, `/status` without a key, `/clear`, the
   settings sheet and unpair.
-- A packed tarball (`npm pack`) installed in a clean folder printed
+- The v0.2.0 packed tarball (`npm pack`) installed in a clean folder printed
   `keyhush 0.2.0` and served the phone page. CI runs the checks on Node 20, 22
   and 24.
+- Terminal smoke tests run the built CLI against a local mock provider: a piped
+  one-shot prompt with clean stdout, and `/image` attachment with a mock vision
+  reply. Pricing figures in `src/cost/pricing.ts` are rough editable estimates
+  and are not checked against live provider bills.
 - **Not exercised live in this repository:** real API calls to OpenAI,
-  Anthropic, Gemini, Groq or OpenRouter; a real OS keychain on macOS, Windows or
-  a Linux desktop; Windows ACLs; a live Ollama server; a physical phone on a
-  real Wi-Fi, LAN or Tailscale network; and OS firewalls. Those paths follow
-  official docs or setup notes and are covered by tests with fakes where
-  possible. Please report anything that does not match the real service.
+  Anthropic, Gemini, Groq or OpenRouter; vision requests to real providers; a
+  real OS keychain on macOS, Windows or a Linux desktop; Windows ACLs; a live
+  Ollama server; a physical phone on a real Wi-Fi, LAN or Tailscale network; and
+  OS firewalls. Those paths follow official docs or setup notes and are covered
+  by tests with fakes where possible. Please report anything that does not match
+  the real service.
 
 ## Coming next
 
-Planned, not in 0.2.0 yet. No dates are promised.
+Planned, not in 0.3.0 yet. No dates are promised.
 
-- **One-shot pipe mode.** `git diff | keyhush "review this"` answers once and
-  exits. Piped input already works in chat mode today.
-- **Project memory file.** Local project notes and rules that stay across
-  sessions, like `CLAUDE.md`.
-- **Images and context.** `/image`, `/file`, `/context`.
+- **Files and context.** `/file`, `/context`.
 - **Workflow and safety.** `/agent` (asks before each shell command or file
-  edit), `/undo`, a spend cap, `/cost`, `/doctor`.
+  edit), `/undo`, `/doctor`.
 - **Multi-model.** `/compare`, `/duo` (one provider writes, another checks),
   `/swarm` (three or more providers, cost shown first).
 - **Sessions and export.** `/resume`, `/export`.
 - **More providers.** DeepSeek, Mistral, xAI, Together, Cerebras, LM Studio,
   llama.cpp, and custom-endpoint presets. A custom OpenAI-compatible URL already
-  works in 0.2.0.
+  works in 0.3.0.
 
 ## Development
 
@@ -511,9 +614,12 @@ Source layout:
 
 ```text
 src/cli.ts               entry point and crash handlers
-src/app.ts               command routing (chat, serve, init, logout, help, version)
-src/commands/            chat session, guided setup wizard, serve command
+src/app.ts               command routing (chat, pipe/one-shot, serve, init, logout, help, version)
+src/commands/            chat session, pipe/one-shot mode, guided setup wizard, serve command
 src/config/              config, paths and repo guard, key store and keychain backend
+src/memory.ts            KEYHUSH.md project memory discovery, starter file and context
+src/image.ts             local image checks and loading for /image
+src/cost/                editable price table, token and cost estimates, spend cap
 src/providers/           provider catalog, HTTP/SSE/NDJSON handling, provider adapters
 src/security/            masking, Secret wrapper, redaction
 src/serve/               phone web server, pairing and sessions, built-in QR, page assets
