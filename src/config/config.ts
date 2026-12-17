@@ -1,6 +1,7 @@
 import { ConfigError } from '../errors.js';
 import { PROVIDER_IDS, PROVIDERS, isProviderId, validateCustomBaseUrl } from '../providers/catalog.js';
 import type { ProviderId } from '../providers/types.js';
+import { isThemeName, type ThemeName } from '../ui/style.js';
 import { atomicWriteOwnerOnly, readTextFileIfExists } from './safe-fs.js';
 import type { ConfigPaths } from './paths.js';
 
@@ -13,6 +14,8 @@ export interface Config {
   models: Partial<Record<ProviderId, string>>;
   /** Only used by the "custom" provider. Validated when saved or loaded. */
   customBaseUrl?: string;
+  /** Terminal colour theme. Missing means the default hush teal theme. */
+  theme?: ThemeName;
 }
 
 export function createDefaultConfig(): Config {
@@ -65,6 +68,13 @@ export function validateConfig(value: unknown): Config {
       throw new ConfigError(`The config file has an invalid custom base URL: ${checked.error}`);
     }
     config.customBaseUrl = checked.url;
+  }
+
+  if (value.theme !== undefined) {
+    if (typeof value.theme !== 'string' || !isThemeName(value.theme)) {
+      throw new ConfigError('The config file has an unknown theme. Use /theme in chat to pick hush, dark, light or plain.');
+    }
+    config.theme = value.theme;
   }
 
   return config;
@@ -120,6 +130,16 @@ export function withModel(config: Config, model: string): Config {
 /** The active model, or null if the provider has no model yet (Ollama/custom before setup). */
 export function getActiveModel(config: Config): string | null {
   return config.models[config.provider] ?? PROVIDERS[config.provider].defaultModel ?? null;
+}
+
+/** The saved terminal theme, or the default hush teal theme. */
+export function getTheme(config: Config): ThemeName {
+  return config.theme ?? 'hush';
+}
+
+/** Save a terminal theme in the config. */
+export function withTheme(config: Config, theme: ThemeName): Config {
+  return { ...config, theme };
 }
 
 /** True if the provider has enough non-secret config to be selected. Keys are checked separately. */

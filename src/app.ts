@@ -1,14 +1,14 @@
 import { runChat } from './commands/chat.js';
 import { runInit } from './commands/init.js';
 import { runServeCommand } from './commands/serve.js';
-import { loadConfig, saveConfig, type Config } from './config/config.js';
+import { getTheme, loadConfig, saveConfig, type Config } from './config/config.js';
 import { createKeyStore } from './config/key-store.js';
 import { resolveConfigPaths, type ConfigPaths } from './config/paths.js';
 import { describeError } from './errors.js';
 import { createProviders, checkOllama } from './providers/index.js';
 import { PROVIDERS, parseProviderId } from './providers/catalog.js';
 import type { ProviderId } from './providers/types.js';
-import { ReadlineInput } from './ui/line-input.js';
+import { createLineInput } from './ui/input-box.js';
 import { TerminalPrompter } from './ui/prompt.js';
 import { createStyle, type Style } from './ui/style.js';
 import { APP_NAME, VERSION } from './version.js';
@@ -53,7 +53,7 @@ function printError(style: Style, error: unknown, write: (text: string) => void)
 }
 
 async function runInitWizard(paths: ConfigPaths, existing: Config | null): Promise<boolean> {
-  const style = createStyle(process.stdout, process.env);
+  const style = createStyle(process.stdout, process.env, existing ? getTheme(existing) : 'hush');
   const prompter = new TerminalPrompter(process.stdin, process.stdout, style);
   const keys = createKeyStore(paths, { env: process.env });
   const providers = createProviders();
@@ -120,7 +120,6 @@ async function runLogoutCommand(arg: string | undefined): Promise<number> {
 }
 
 async function runChatCommand(): Promise<number> {
-  const style = createStyle(process.stdout, process.env);
   const paths = await resolveConfigPaths();
   let config: Config | null = await loadConfig(paths);
 
@@ -138,9 +137,10 @@ async function runChatCommand(): Promise<number> {
     }
   }
 
+  const style = createStyle(process.stdout, process.env, getTheme(config));
   const keys = createKeyStore(paths, { env: process.env });
   const providers = createProviders();
-  const input = new ReadlineInput(process.stdin, process.stdout);
+  const input = createLineInput(process.stdin, process.stdout, style);
 
   await runChat({
     config,
@@ -151,6 +151,7 @@ async function runChatCommand(): Promise<number> {
     out: (text) => process.stdout.write(text),
     err: (text) => process.stderr.write(text),
     style,
+    columns: process.stdout.columns,
     checkOllama: () => checkOllama(fetch),
   });
   return 0;
