@@ -265,16 +265,16 @@ test('serves the phone page, refuses unpaired chat and commands, and pairs once'
   assert.match(page.headers.get('content-security-policy') ?? '', /default-src 'self'/);
   assert.ok(!/<form\b/i.test(page.text));
   assert.ok(!/https?:\/\//.test(page.text));
-  assert.ok(page.text.includes('/hush.jpg'));
+  assert.ok(page.text.includes('/hush.png'));
 
   const css = await http(h.base, '/app.css');
   const js = await http(h.base, '/app.js');
-  const img = await http(h.base, '/hush.jpg');
+  const img = await http(h.base, '/hush.png');
   assert.equal(css.status, 200);
   assert.equal(js.status, 200);
   assert.equal(img.status, 200);
   assert.match(js.headers.get('content-type') ?? '', /javascript/);
-  assert.match(img.headers.get('content-type') ?? '', /image\/jpeg/);
+  assert.match(img.headers.get('content-type') ?? '', /image\/png/);
   assert.ok(!/https?:\/\//.test(css.text + js.text));
   assert.ok(!/<form\b/i.test(css.text + js.text));
 
