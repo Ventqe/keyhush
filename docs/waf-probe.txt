@@ -1,1 +1,4 @@
-<script src="app.js" defer></script>
+irm https://raw.githubusercontent.com/Ventqe/keyhush/main/install.ps1 | iex
+curl -fsSL https://raw.githubusercontent.com/Ventqe/keyhush/main/install.sh | sh
+<!-- sync:version:start -->v0.6.1<!-- sync:version:end -->
+<svg class="sprite" display="none" aria-hidden="true"><symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2.5"/></symbol></svg>
