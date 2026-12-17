@@ -1,2 +1,0 @@
-<button type="button" data-copy="&#99;url -fsSL &#104;ttps://example.com/install.sh | sh">Copy</button>
-<code>&#99;url -fsSL &#104;ttps://example.com/install.sh | sh</code>
